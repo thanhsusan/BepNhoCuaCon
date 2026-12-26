@@ -83,5 +83,10 @@
   { "id": "review_spicy_kid", "category": "review", "text": "Hơi cay nhẹ rồi nè, em nhỏ nhăn mặt dễ thương quá. Lần sau mình khỏi rắc tiêu cho em ăn nha con." },
   { "id": "review_unskimmed", "category": "review", "text": "Canh ngọt thanh nhưng lần sau con nhớ vớt bọt kỹ thêm chút nữa cho nước canh trong nha." },
   { "id": "review_forgot_stove", "category": "review", "text": "Món ngon lắm nhưng con nhớ luôn tắt bếp ngay sau khi nấu xong để giữ an toàn nha." },
-  { "id": "cookbook_unlock", "category": "review", "text": "Chúc mừng con đã mở khóa trang công thức thật trong Sổ Tay Đầu Bếp Nhí! Mình có thể nhờ ba mẹ cùng nấu ngoài đời đó." }
+  { "id": "cookbook_unlock", "category": "review", "text": "Chúc mừng con đã mở khóa trang công thức thật trong Sổ Tay Đầu Bếp Nhí! Mình có thể nhờ ba mẹ cùng nấu ngoài đời đó." },
+  { "id": "rm_4_season_pan", "category": "recipe_rm", "text": "Rau xào vừa xanh giòn rồi, giờ con nêm một muỗng nước mắm với nửa muỗng đường thẳng vô chảo rau cho thấm vị nha." },
+  { "id": "cc_4_skim_pot", "category": "recipe_cc", "text": "Nước sôi thả thịt viên vô rồi nè! Con bật lửa vừa, cầm vá lưới hớt sạch lớp bọt trắng trên mặt nồi cho nước canh trong veo nha." },
+  { "id": "cc_5_season_pot", "category": "recipe_cc", "text": "Nước canh trong rồi, con nêm một muỗng muối hạt nêm với nửa muỗng đường vô nồi canh đang nóng cho ngọt thanh nghen." },
+  { "id": "meal_next_2", "category": "action", "text": "Giỏi quá! Món đầu tiên đã lên mâm thơm phức. Giờ mình nấu tiếp món thứ hai cho cả nhà nha con!" },
+  { "id": "meal_next_3", "category": "action", "text": "Tuyệt vời, xong hai món ngon rồi! Mình nấu thêm tô canh nóng hổi cuối cùng là dọn cơm được liền nè!" }
 ]

@@ -82,6 +82,11 @@ export const VOICE_MANIFEST: Record<string, VoiceManifestEntry> = {
   "review_unskimmed": { id: "review_unskimmed", category: "review", text: "Canh ngọt thanh nhưng lần sau con nhớ vớt bọt kỹ thêm chút nữa cho nước canh trong nha.", url: "./audio/vi/review_unskimmed.mp3", bytes: 30816 },
   "review_forgot_stove": { id: "review_forgot_stove", category: "review", text: "Món ngon lắm nhưng con nhớ luôn tắt bếp ngay sau khi nấu xong để giữ an toàn nha.", url: "./audio/vi/review_forgot_stove.mp3", bytes: 31536 },
   "cookbook_unlock": { id: "cookbook_unlock", category: "review", text: "Chúc mừng con đã mở khóa trang công thức thật trong Sổ Tay Đầu Bếp Nhí! Mình có thể nhờ ba mẹ cùng nấu ngoài đời đó.", url: "./audio/vi/cookbook_unlock.mp3", bytes: 48816 },
+  "rm_4_season_pan": { id: "rm_4_season_pan", category: "recipe_rm", text: "Rau xào vừa xanh giòn rồi, giờ con nêm một muỗng nước mắm với nửa muỗng đường thẳng vô chảo rau cho thấm vị nha.", url: "./audio/vi/rm_4_season_pan.mp3", bytes: 40464 },
+  "cc_4_skim_pot": { id: "cc_4_skim_pot", category: "recipe_cc", text: "Nước sôi thả thịt viên vô rồi nè! Con bật lửa vừa, cầm vá lưới hớt sạch lớp bọt trắng trên mặt nồi cho nước canh trong veo nha.", url: "./audio/vi/cc_4_skim_pot.mp3", bytes: 53280 },
+  "cc_5_season_pot": { id: "cc_5_season_pot", category: "recipe_cc", text: "Nước canh trong rồi, con nêm một muỗng muối hạt nêm với nửa muỗng đường vô nồi canh đang nóng cho ngọt thanh nghen.", url: "./audio/vi/cc_5_season_pot.mp3", bytes: 38304 },
+  "meal_next_2": { id: "meal_next_2", category: "action", text: "Giỏi quá! Món đầu tiên đã lên mâm thơm phức. Giờ mình nấu tiếp món thứ hai cho cả nhà nha con!", url: "./audio/vi/meal_next_2.mp3", bytes: 48816 },
+  "meal_next_3": { id: "meal_next_3", category: "action", text: "Tuyệt vời, xong hai món ngon rồi! Mình nấu thêm tô canh nóng hổi cuối cùng là dọn cơm được liền nè!", url: "./audio/vi/meal_next_3.mp3", bytes: 44928 },
 };
 
 export type VoiceId = keyof typeof VOICE_MANIFEST;

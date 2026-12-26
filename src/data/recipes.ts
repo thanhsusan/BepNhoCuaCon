@@ -46,9 +46,10 @@ export const RECIPES: RecipeDefinition[] = [
       },
       {
         id: 'tc_season',
-        title: 'Nêm gia vị vừa ăn',
+        title: 'Nêm gia vị vào tô trứng',
         shortLabel: 'Nêm nếm',
         mechanic: 'season',
+        seasonVessel: 'bowl',
         voiceId: 'tc_4',
         safetyTip: 'Em Nhỏ không ăn cay nên đừng rắc tiêu nha con.',
         seasoningSpecs: [
@@ -149,18 +150,6 @@ export const RECIPES: RecipeDefinition[] = [
         safetyVoiceId: 'safety_claw_grip',
       },
       {
-        id: 'rm_season',
-        title: 'Đong gia vị xào rau',
-        shortLabel: 'Nêm nếm',
-        mechanic: 'season',
-        voiceId: 'rm_3',
-        safetyTip: 'Món rau thanh đạm vừa vị sẽ làm Mẹ thích lắm đó.',
-        seasoningSpecs: [
-          { id: 'nuoc_mam', label: 'Nước mắm', target: 1 },
-          { id: 'duong', label: 'Đường', target: 0.5 },
-        ],
-      },
-      {
         id: 'rm_cook',
         title: 'Xào nhanh lửa lớn',
         shortLabel: 'Xào rau',
@@ -170,6 +159,19 @@ export const RECIPES: RecipeDefinition[] = [
         voiceId: 'rm_4',
         safetyTip: 'Để rau thật ráo nước trước khi cho vào chảo dầu nóng nha con!',
         safetyVoiceId: 'safety_hot_oil',
+      },
+      {
+        id: 'rm_season',
+        title: 'Nêm gia vị vào chảo rau',
+        shortLabel: 'Nêm chảo',
+        mechanic: 'season',
+        seasonVessel: 'pan',
+        voiceId: 'rm_4_season_pan',
+        safetyTip: 'Món rau thanh đạm vừa vị sẽ làm Mẹ thích lắm đó.',
+        seasoningSpecs: [
+          { id: 'nuoc_mam', label: 'Nước mắm', target: 1 },
+          { id: 'duong', label: 'Đường', target: 0.5 },
+        ],
       },
       {
         id: 'rm_plate',
@@ -250,26 +252,27 @@ export const RECIPES: RecipeDefinition[] = [
         safetyTip: 'Rửa tay sạch trước và sau khi vo viên thịt sống nha.',
       },
       {
+        id: 'cc_cook',
+        title: 'Nấu canh & vá lưới vớt bọt',
+        shortLabel: 'Vớt bọt',
+        mechanic: 'cook',
+        cookSubType: 'sweet_soup',
+        targetHeat: 2,
+        voiceId: 'cc_4_skim_pot',
+        safetyTip: 'Dùng vá lưới vớt sạch bọt nổi trên mặt nồi để nước canh trong veo!',
+      },
+      {
         id: 'cc_season',
-        title: 'Nêm canh ngọt thanh',
+        title: 'Nêm canh nóng ngọt thanh',
         shortLabel: 'Nêm canh',
         mechanic: 'season',
-        voiceId: 'cc_5',
+        seasonVessel: 'soup_pot',
+        voiceId: 'cc_5_season_pot',
         safetyTip: 'Nêm vừa phải để canh thanh ngọt hợp khẩu vị Bà Nội.',
         seasoningSpecs: [
           { id: 'muoi', label: 'Muối hạt nêm', target: 1 },
           { id: 'duong', label: 'Đường', target: 0.5 },
         ],
-      },
-      {
-        id: 'cc_cook',
-        title: 'Nấu canh & vá vớt bọt',
-        shortLabel: 'Vớt bọt',
-        mechanic: 'cook',
-        cookSubType: 'sweet_soup',
-        targetHeat: 2,
-        voiceId: 'cc_4',
-        safetyTip: 'Dùng vá vớt sạch bọt nổi trên mặt nồi để nước canh trong veo!',
       },
       {
         id: 'cc_plate',
@@ -344,18 +347,6 @@ export const RECIPES: RecipeDefinition[] = [
         safetyVoiceId: 'safety_claw_grip',
       },
       {
-        id: 'dh_season',
-        title: 'Pha gia vị sốt chua ngọt',
-        shortLabel: 'Nêm sốt',
-        mechanic: 'season',
-        voiceId: 'dh_3',
-        safetyTip: 'Cân bằng nước mắm và đường cho sốt cà dịu ngọt nhé con.',
-        seasoningSpecs: [
-          { id: 'nuoc_mam', label: 'Nước mắm', target: 1 },
-          { id: 'duong', label: 'Đường', target: 1 },
-        ],
-      },
-      {
         id: 'dh_cook',
         title: 'Áp chảo & rim sốt cà chua',
         shortLabel: 'Sốt cà',
@@ -365,6 +356,19 @@ export const RECIPES: RecipeDefinition[] = [
         voiceId: 'dh_4',
         safetyTip: 'Dùng lửa vừa để sốt sánh mịn, không bị cháy đáy chảo.',
         safetyVoiceId: 'safety_hot_oil',
+      },
+      {
+        id: 'dh_season',
+        title: 'Nêm sốt cà chua ngọt dịu',
+        shortLabel: 'Nêm sốt',
+        mechanic: 'season',
+        seasonVessel: 'pan',
+        voiceId: 'dh_3',
+        safetyTip: 'Cân bằng nước mắm và đường cho sốt cà dịu ngọt nhé con.',
+        seasoningSpecs: [
+          { id: 'nuoc_mam', label: 'Nước mắm', target: 1 },
+          { id: 'duong', label: 'Đường', target: 1 },
+        ],
       },
       {
         id: 'dh_plate',
@@ -446,9 +450,10 @@ export const RECIPES: RecipeDefinition[] = [
       },
       {
         id: 'tk_season',
-        title: 'Ướp gia vị màu cánh gián',
+        title: 'Ướp thịt màu cánh gián',
         shortLabel: 'Ướp thịt',
         mechanic: 'season',
+        seasonVessel: 'clay_pot',
         voiceId: 'tk_4',
         safetyTip: 'Đong đúng nước mắm, đường và nước màu dừa để thịt lên màu đẹp.',
         seasoningSpecs: [

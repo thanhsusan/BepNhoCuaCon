@@ -54,6 +54,7 @@ export interface StepDefinition {
   chopCount?: number;
   secondaryChopArt?: IngredientArt;
   seasoningSpecs?: SeasoningSpec[];
+  seasonVessel?: 'bowl' | 'pan' | 'soup_pot' | 'clay_pot';
   cookSubType?: CookSubType;
   targetHeat?: HeatLevel;
   plateGarnish?: 'scallion' | 'coriander';

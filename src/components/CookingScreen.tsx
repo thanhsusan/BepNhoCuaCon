@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { RotateCcw, ShieldCheck } from 'lucide-react';
 import { RecipeDefinition, StepTelemetry } from '../types/game';
 import { audioManager } from '../utils/audioManager';
 import { KitchenCanvas } from './KitchenCanvas';
@@ -18,48 +18,66 @@ export const CookingScreen: React.FC<CookingScreenProps> = ({
   onStepComplete,
 }) => {
   const step = recipe.steps[stepIndex];
-  const stepKey = `${recipe.id}-${step.id}`;
+  const [retryCount, setRetryCount] = useState(0);
+  const stepKey = `${recipe.id}-${step.id}-${retryCount}`;
 
   useEffect(() => {
     audioManager.playVoice(step.voiceId);
     return () => {
       audioManager.stopAllCookingLoops();
     };
-  }, [stepKey, step.voiceId]);
+  }, [recipe.id, step.id, step.voiceId, retryCount]);
 
   return (
     <main className="flex-1 flex flex-col gap-2 px-3 py-2 max-w-5xl w-full mx-auto overflow-hidden">
-      {/* Compact Recipe & Step Progress Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FFF8EB]/92 border-2 border-[#C89A67] rounded-2xl px-3 py-1.5 shrink-0">
-        <div className="flex items-center gap-2">
+      {/* Clear Numbered Step Header with Always-Available Retry Button */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FFF8EB]/95 border-2 border-[#B98552] rounded-2xl px-3 py-1.5 shrink-0 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2">
           {mealProgressLabel && (
-            <span className="px-2 py-0.5 rounded-lg bg-[#4E9B5B] text-white text-[11px] font-extrabold">
+            <span className="px-2.5 py-0.5 rounded-lg bg-[#4E9B5B] text-white text-[11px] font-extrabold shadow-xs">
               {mealProgressLabel}
             </span>
           )}
-          <span className="font-display font-bold text-sm md:text-base text-[#4A2E19]">
+          <span className="font-display font-bold text-sm md:text-base text-[#3E2A1E]">
             {recipe.name}
           </span>
-          <span className="text-xs font-extrabold text-[#A15A24]">
-            • Bước {stepIndex + 1}/{recipe.steps.length}: {step.title}
+          <span className="px-2 py-0.5 rounded-lg bg-[#FFE8C2] text-[#8A461C] text-xs font-extrabold">
+            Bước {stepIndex + 1}/{recipe.steps.length}: {step.title}
           </span>
         </div>
 
-        {/* Step dots */}
-        <div className="flex items-center gap-1">
-          {recipe.steps.map((s, idx) => (
-            <div
-              key={s.id}
-              title={s.shortLabel}
-              className={`h-2.5 rounded-full transition-all ${
-                idx < stepIndex
-                  ? 'w-5 bg-[#4E9B5B]'
-                  : idx === stepIndex
-                  ? 'w-7 bg-[#E59F3C]'
-                  : 'w-2.5 bg-[#E0CEB0]'
-              }`}
-            />
-          ))}
+        <div className="flex items-center gap-2">
+          {/* Numbered compact step pills */}
+          <div className="hidden sm:flex items-center gap-1">
+            {recipe.steps.map((s, idx) => (
+              <div
+                key={s.id}
+                title={`${idx + 1}. ${s.shortLabel}`}
+                className={`px-1.5 h-5 rounded-full text-[10px] font-extrabold flex items-center justify-center transition-all ${
+                  idx < stepIndex
+                    ? 'bg-[#4E9B5B] text-white'
+                    : idx === stepIndex
+                    ? 'bg-[#E59F3C] text-white ring-2 ring-[#7D441B]'
+                    : 'bg-[#E8D8BC] text-[#8A7157]'
+                }`}
+              >
+                {idx < stepIndex ? '✓' : idx + 1}
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              audioManager.playVoice('safety_retry_step');
+              setRetryCount((c) => c + 1);
+            }}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#EFE0C5] hover:bg-[#E4CFA9] text-[#5C361A] text-xs font-extrabold transition active:scale-95"
+            title="Làm lại bước này"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Làm lại</span>
+          </button>
         </div>
       </div>
 

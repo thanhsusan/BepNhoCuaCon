@@ -8,13 +8,18 @@ import {
   Utensils,
 } from 'lucide-react';
 import {
+  drawCatPawHold,
   drawCeramicBowl,
+  drawChefKnife,
   drawFinishedDishIcon,
   drawGuideHand,
   drawHeatFlame,
   drawIngredientOnBoard,
   drawKitchenBackdrop,
+  drawRealVessel,
   drawRoundedRect,
+  drawSeasoningContainer,
+  drawStoveKnob,
   drawWoodenBoard,
   getCookedColor,
   lerpColor,
@@ -27,6 +32,7 @@ import {
   HeatLevel,
   RecipeDefinition,
   SeasoningId,
+  SeasoningSpec,
   StepDefinition,
   StepTelemetry,
 } from '../types/game';
@@ -63,13 +69,13 @@ interface QuailShellPiece {
 
 const SEASONING_META: Record<
   SeasoningId,
-  { color: string; jarColor: string; shortLabel: string; icon: string }
+  { color: string; shortLabel: string; icon: string }
 > = {
-  nuoc_mam: { color: '#C46C22', jarColor: '#D9822B', shortLabel: 'Nước mắm', icon: '🫗' },
-  duong: { color: '#FFFDF5', jarColor: '#E8EFE5', shortLabel: 'Đường', icon: '🍚' },
-  muoi: { color: '#F3EFEA', jarColor: '#D5E5EE', shortLabel: 'Muối/Hạt nêm', icon: '🧂' },
-  nuoc_mau: { color: '#6E2D12', jarColor: '#8B3E1C', shortLabel: 'Nước màu', icon: '🍯' },
-  tieu: { color: '#4A433D', jarColor: '#786F66', shortLabel: 'Tiêu xay', icon: '🌶️' },
+  nuoc_mam: { color: '#C46C22', shortLabel: 'Nước mắm', icon: '🫗' },
+  duong: { color: '#FFFDF5', shortLabel: 'Đường', icon: '🍚' },
+  muoi: { color: '#E1EEF5', shortLabel: 'Hạt nêm', icon: '🧂' },
+  nuoc_mau: { color: '#6E2D12', shortLabel: 'Nước màu', icon: '🍯' },
+  tieu: { color: '#4A433D', shortLabel: 'Tiêu xay', icon: '🌶️' },
 };
 
 const HEAT_LABELS: Array<{ level: HeatLevel; label: string; color: string }> = [
@@ -91,7 +97,6 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
   const lastTsRef = useRef<number>(0);
   const completedRef = useRef(false);
 
-  // Interactive HUD state synced cleanly from simulation
   const [faucetOn, setFaucetOn] = useState(false);
   const [washPct, setWashPct] = useState(0);
   const [chopDone, setChopDone] = useState(0);
@@ -106,13 +111,13 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
   const [cookBonusPct, setCookBonusPct] = useState(100);
   const [flipped, setFlipped] = useState(false);
   const [overcookedModal, setOvercookedModal] = useState(false);
+  const [earlyOffWarning, setEarlyOffWarning] = useState(false);
   const [cookReadyNotice, setCookReadyNotice] = useState(false);
   const [garnishCount, setGarnishCount] = useState(0);
   const [addedPepperPlate, setAddedPepperPlate] = useState(false);
   const [platedDone, setPlatedDone] = useState(false);
   const [hintText, setHintText] = useState('');
 
-  // Mutable simulation state inside ref for 60fps Canvas loop
   const simRef = useRef({
     time: 0,
     lastInteractTime: 0,
@@ -125,7 +130,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     // Wash
     faucetOn: false,
     ingX: 480,
-    ingY: 365,
+    ingY: 375,
     dust: [] as DustSpot[],
     cleanPct: 0,
 
@@ -133,13 +138,13 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     chopCount: 0,
     totalChops: 5,
     chopScores: [] as number[],
-    knifeFlash: 0,
-    knifeX: 480,
+    chopDip: 0,
 
     // Egg crack
-    meterPos: 0,
+    meterPos: 0.15,
     meterDir: 1,
     crackCount: 0,
+    shellSplitTimer: 0,
     shellDroplet: false,
     crackScores: [] as number[],
 
@@ -152,15 +157,20 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     // Peel quail eggs
     shells: [] as QuailShellPiece[],
 
+    // Seasoning pour animation
+    pourTimer: 0,
+    pourColor: '#D9822B',
+    pourFromX: 480,
+
     // Cook
     heat: 0 as HeatLevel,
     doneness: 0,
     flipped: false,
+    flipAnim: 0,
     crispness: 100,
     stirCooldown: 0,
     foam: [] as FoamBlob[],
     foamCleared: 0,
-    simmerTimer: 0,
     overcooked: false,
     turnOffPrompted: false,
     lowerHeatPrompted: false,
@@ -171,10 +181,18 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     // Plate
     garnishes: [] as Array<{ x: number; y: number; isPepper?: boolean }>,
     dishX: 290,
-    dishY: 325,
+    dishY: 332,
     draggingDish: false,
     plated: false,
   });
+
+  const getSeasonContainerPositions = useCallback(() => {
+    const specs = step.seasoningSpecs ?? [];
+    const total = specs.length;
+    const gap = total >= 4 ? 148 : total === 3 ? 176 : 210;
+    const startX = 480 - ((total - 1) * gap) / 2;
+    return specs.map((spec, idx) => ({ spec, x: startX + idx * gap, y: 122 }));
+  }, [step.seasoningSpecs]);
 
   const resetStepState = useCallback(() => {
     completedRef.current = false;
@@ -184,9 +202,9 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     const dustSpots: DustSpot[] = [];
     for (let i = 0; i < 12; i++) {
       dustSpots.push({
-        x: (Math.random() - 0.5) * 190,
-        y: (Math.random() - 0.5) * 86,
-        r: 7 + Math.random() * 8,
+        x: (Math.random() - 0.5) * 185,
+        y: (Math.random() - 0.5) * 76,
+        r: 7 + Math.random() * 7,
         alpha: 0.92,
       });
     }
@@ -194,11 +212,11 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     const foamBlobs: FoamBlob[] = [];
     for (let i = 0; i < 8; i++) {
       const a = (Math.PI * 2 * i) / 8 + Math.random() * 0.35;
-      const rr = 35 + Math.random() * 68;
+      const rr = 34 + Math.random() * 68;
       foamBlobs.push({
         x: 480 + Math.cos(a) * rr,
-        y: 332 + Math.sin(a) * rr * 0.75,
-        r: 16 + Math.random() * 10,
+        y: 334 + Math.sin(a) * rr * 0.75,
+        r: 17 + Math.random() * 9,
         alive: true,
       });
     }
@@ -208,9 +226,9 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
       for (let s = 0; s < 4; s++) {
         shells.push({
           eggIdx: e,
-          ox: (s % 2 === 0 ? -14 : 14) + (Math.random() - 0.5) * 8,
-          oy: (s < 2 ? -18 : 16) + (Math.random() - 0.5) * 8,
-          r: 16,
+          ox: (s % 2 === 0 ? -15 : 15) + (Math.random() - 0.5) * 7,
+          oy: (s < 2 ? -18 : 16) + (Math.random() - 0.5) * 7,
+          r: 17,
           removed: false,
         });
       }
@@ -220,23 +238,23 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
       time: 0,
       lastInteractTime: 0,
       pointerDown: false,
-      px: LOGICAL_W / 2,
-      py: LOGICAL_H / 2,
-      prevPx: LOGICAL_W / 2,
-      prevPy: LOGICAL_H / 2,
+      px: 480,
+      py: 260,
+      prevPx: 480,
+      prevPy: 260,
       faucetOn: false,
       ingX: 480,
-      ingY: 375,
+      ingY: 372,
       dust: dustSpots,
       cleanPct: 0,
       chopCount: 0,
       totalChops: step.chopCount ?? 5,
       chopScores: [],
-      knifeFlash: 0,
-      knifeX: 350,
+      chopDip: 0,
       meterPos: 0.15,
       meterDir: 1,
       crackCount: 0,
+      shellSplitTimer: 0,
       shellDroplet: false,
       crackScores: [],
       whiskProgress: 0,
@@ -244,14 +262,17 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
       meatballs: 0,
       currentBallProgress: 0,
       shells,
+      pourTimer: 0,
+      pourColor: '#D9822B',
+      pourFromX: 480,
       heat: 0,
       doneness: 0,
       flipped: false,
+      flipAnim: 0,
       crispness: step.cookSubType === 'sweet_soup' ? 20 : 100,
       stirCooldown: 0,
       foam: foamBlobs,
       foamCleared: 0,
-      simmerTimer: 0,
       overcooked: false,
       turnOffPrompted: false,
       lowerHeatPrompted: false,
@@ -259,8 +280,8 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
       skimPrompted: false,
       cookFinished: false,
       garnishes: [],
-      dishX: 290,
-      dishY: 325,
+      dishX: 280,
+      dishY: 332,
       draggingDish: false,
       plated: false,
     };
@@ -279,25 +300,26 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     setCookBonusPct(step.cookSubType === 'sweet_soup' ? 20 : 100);
     setFlipped(false);
     setOvercookedModal(false);
+    setEarlyOffWarning(false);
     setCookReadyNotice(false);
     setGarnishCount(0);
     setAddedPepperPlate(false);
     setPlatedDone(false);
 
-    if (step.mechanic === 'wash') setHintText('Bấm mở vòi nước rồi kéo/chà nguyên liệu qua dòng nước chảy.');
-    else if (step.mechanic === 'chop') setHintText('Vuốt dao ngang/dọc theo từng vạch nét đứt trên thớt gỗ.');
-    else if (step.mechanic === 'crack_egg') setHintText('Chạm vào tô đúng lúc vạch chạy vào vùng xanh lá để đập trứng.');
-    else if (step.mechanic === 'whisk_egg') setHintText('Xoay tròn ngón tay hoặc chuột trong lòng tô sứ để đánh bông trứng.');
-    else if (step.mechanic === 'roll_meat') setHintText('Xoay tròn nhẹ nhàng để vo 5 viên thịt bằm tròn xinh.');
-    else if (step.mechanic === 'peel_quail') setHintText('Chạm hoặc xoa lên các mảnh vỏ đốm nâu để bóc sạch 3 trứng cút.');
-    else if (step.mechanic === 'season') setHintText('Chọn cỡ muỗng rồi bấm các hũ gia vị để nêm đúng định lượng.');
+    if (step.mechanic === 'wash') setHintText('Chạm cần gạt vòi nước cổ ngỗng rồi chà rổ nguyên liệu dưới dòng nước!');
+    else if (step.mechanic === 'chop') setHintText('Cầm dao bếp vuốt cắt qua từng vạch nét đứt đang sáng!');
+    else if (step.mechanic === 'crack_egg') setHintText('Chạm vào tô sứ lúc thanh chạy vào vùng màu xanh lá để tách vỏ trứng!');
+    else if (step.mechanic === 'whisk_egg') setHintText('Xoay tròn đôi đũa tre trong lòng tô sứ để đánh bông trứng.');
+    else if (step.mechanic === 'roll_meat') setHintText('Xoay tròn để vo 5 viên thịt bằm đặt sang đĩa sứ bên phải.');
+    else if (step.mechanic === 'peel_quail') setHintText('Chạm/xoa lên các mảnh vỏ đốm nâu để bóc sạch 3 quả trứng cút.');
+    else if (step.mechanic === 'season') setHintText('Chọn ½ hay 1 muỗng rồi chạm thẳng vào từng chai/hũ gia vị trên bàn!');
     else if (step.mechanic === 'cook') {
-      if (step.cookSubType === 'sweet_soup') setHintText('Bật lửa vừa nấu sôi rồi dùng vá quét sạch bọt nổi trên mặt nồi.');
-      else if (step.cookSubType === 'morning_glory') setHintText('Bật lửa lớn rồi kéo/xoay đảo chảo liên tục để rau xanh giòn.');
-      else if (step.cookSubType === 'braised_pork') setHintText('Đảo săn trên lửa vừa, sau đó hạ Lửa Nhỏ liu riu đến vùng xanh!');
-      else setHintText('Chọn mức lửa phù hợp, canh vùng xanh lá rồi bấm Tắt Bếp!');
+      if (step.cookSubType === 'sweet_soup') setHintText('Vặn lửa vừa nấu sôi rồi quét vá lưới hớt sạch bọt vào chén nhỏ!');
+      else if (step.cookSubType === 'morning_glory') setHintText('Vặn lửa lớn rồi đảo rau liên tục bằng xẻng gỗ để giữ màu xanh giòn!');
+      else if (step.cookSubType === 'braised_pork') setHintText('Đảo săn trên lửa vừa rồi hạ xuống LỬA NHỎ kho mềm cánh gián!');
+      else setHintText('Vặn nút lửa trên mặt bếp, canh vùng xanh lá rồi vặn TẮT BẾP!');
     } else if (step.mechanic === 'plate') {
-      setHintText('Rắc hành lá trang trí, rồi kéo món ăn đặt vào ô sáng trên mâm cơm.');
+      setHintText('Rắc hành lá trang trí rồi kéo món ăn đặt vào mâm cơm gỗ tròn!');
     }
   }, [step]);
 
@@ -314,7 +336,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
       completedRef.current = true;
       audioManager.stopAllCookingLoops();
       audioManager.playSuccessChime();
-      particlesRef.current.burstSparkles(480, 300, 14, '#FFD95A');
+      particlesRef.current.burstSparkles(480, 300, 16, '#FFD95A');
       window.setTimeout(() => {
         onCompleteStep(payload);
       }, delayMs);
@@ -322,7 +344,6 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     [onCompleteStep]
   );
 
-  // Convert client coordinates accurately regardless of CSS scaling or DPR
   const getLogicalCoords = (e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
@@ -348,6 +369,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
       s.heat = level;
       s.lastInteractTime = s.time;
       setHeatLevel(level);
+      setEarlyOffWarning(false);
       audioManager.playStoveClick(level > 0);
 
       if (step.cookSubType === 'sweet_soup' || step.cookSubType === 'braised_pork') {
@@ -358,21 +380,24 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
         audioManager.setBoilLevel(0);
       }
 
-      // If food is already in ideal green zone and user turns off stove -> finish safely!
-      if (level === 0 && s.doneness >= 0.56 && s.doneness < 0.96 && !s.cookFinished) {
-        s.cookFinished = true;
-        const bonus =
-          step.cookSubType === 'sweet_soup'
-            ? Math.round((s.foamCleared / s.foam.length) * 100)
-            : Math.round(s.crispness);
-        finishWithTelemetry({
-          stepId: step.id,
-          doneness: s.doneness,
-          cookBonus: Math.max(40, Math.min(100, bonus)),
-          flipped: s.flipped,
-          turnedOffStove: true,
-          overcooked: false,
-        });
+      if (level === 0 && !s.cookFinished) {
+        if (s.doneness >= 0.56 && s.doneness < 0.96) {
+          s.cookFinished = true;
+          const bonus =
+            step.cookSubType === 'sweet_soup'
+              ? Math.round((s.foamCleared / s.foam.length) * 100)
+              : Math.round(s.crispness);
+          finishWithTelemetry({
+            stepId: step.id,
+            doneness: s.doneness,
+            cookBonus: Math.max(40, Math.min(100, bonus)),
+            flipped: s.flipped,
+            turnedOffStove: true,
+            overcooked: false,
+          });
+        } else if (s.doneness > 0.02 && s.doneness < 0.56) {
+          setEarlyOffWarning(true);
+        }
       }
     },
     [finishWithTelemetry, step]
@@ -380,12 +405,13 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
 
   const handleFlipOmelette = useCallback(() => {
     const s = simRef.current;
-    if (s.flipped || s.doneness < 0.25) return;
+    if (s.flipped || s.doneness < 0.22) return;
     s.flipped = true;
+    s.flipAnim = 0.45;
     s.lastInteractTime = s.time;
     setFlipped(true);
     audioManager.playCeramicClink();
-    particlesRef.current.burstSparkles(480, 325, 10, '#FFE27A');
+    particlesRef.current.burstSparkles(480, 325, 12, '#FFE27A');
   }, []);
 
   const handleFinishCookWithoutOff = useCallback(() => {
@@ -408,9 +434,14 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
   }, [finishWithTelemetry, step]);
 
   const handleAddSeasoning = useCallback(
-    (id: SeasoningId) => {
+    (id: SeasoningId, fromX = 480) => {
+      const s = simRef.current;
+      s.lastInteractTime = s.time;
+      s.pourTimer = 0.48;
+      s.pourColor = SEASONING_META[id].color;
+      s.pourFromX = fromX;
       audioManager.playSpoonPour();
-      particlesRef.current.burstSparkles(480, 315, 7, SEASONING_META[id].color);
+      particlesRef.current.burstSparkles(480, 345, 7, SEASONING_META[id].color);
       setSeasonAdded((prev) => {
         const nextQty = Number(((prev[id] ?? 0) + spoonSize).toFixed(1));
         const updated = { ...prev, [id]: Math.min(3, nextQty) };
@@ -452,9 +483,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
       y: Math.sin(angle) * rr * 0.72,
       isPepper,
     });
-    if (isPepper) {
-      setAddedPepperPlate(true);
-    }
+    if (isPepper) setAddedPepperPlate(true);
     setGarnishCount(s.garnishes.length);
     audioManager.playCeramicClink();
     particlesRef.current.burstSparkles(s.dishX, s.dishY, 6, isPepper ? '#75665A' : '#58B659');
@@ -464,8 +493,8 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     const s = simRef.current;
     if (s.plated) return;
     s.plated = true;
-    s.dishX = 675;
-    s.dishY = 325;
+    s.dishX = 682;
+    s.dishY = 330;
     setPlatedDone(true);
     audioManager.playDishClatter();
     finishWithTelemetry({
@@ -475,61 +504,6 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
       plated: true,
     });
   }, [addedPepperPlate, finishWithTelemetry, step.id]);
-
-  // Unified pointer interaction logic
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const { x, y } = getLogicalCoords(e);
-    const s = simRef.current;
-    s.pointerDown = true;
-    s.px = x;
-    s.py = y;
-    s.prevPx = x;
-    s.prevPy = y;
-    s.lastInteractTime = s.time;
-    e.currentTarget.setPointerCapture(e.pointerId);
-
-    if (step.mechanic === 'wash') {
-      // Tap faucet spout or handle to turn on/off directly
-      if (x >= 410 && x <= 575 && y >= 155 && y <= 245) {
-        toggleFaucet();
-      }
-    } else if (step.mechanic === 'crack_egg') {
-      if (s.shellDroplet) {
-        // Click tiny shell fragment to fish it out!
-        s.shellDroplet = false;
-        audioManager.playCeramicClink();
-        particlesRef.current.burstSparkles(480, 325, 8, '#FFF5C2');
-        return;
-      }
-      if (s.crackCount < 2) {
-        const hitIdeal = s.meterPos >= 0.36 && s.meterPos <= 0.64;
-        const score = hitIdeal ? 100 : s.meterPos >= 0.22 && s.meterPos <= 0.78 ? 80 : 62;
-        s.crackScores.push(score);
-        if (s.meterPos > 0.76) {
-          s.shellDroplet = true;
-          audioManager.playSoftOops();
-        } else {
-          audioManager.playEggCrack();
-        }
-        s.crackCount += 1;
-        setCrackCount(s.crackCount);
-        particlesRef.current.burstSparkles(480, 330, 9, '#FFD166');
-        if (s.crackCount >= 2 && !s.shellDroplet) {
-          const avg = Math.round(
-            s.crackScores.reduce((a, b) => a + b, 0) / s.crackScores.length
-          );
-          finishWithTelemetry({ stepId: step.id, prepScore: avg });
-        }
-      }
-    } else if (step.mechanic === 'peel_quail') {
-      peelAtPoint(x, y);
-    } else if (step.mechanic === 'plate') {
-      const dist = Math.hypot(x - s.dishX, y - s.dishY);
-      if (dist <= 115 && !s.plated) {
-        s.draggingDish = true;
-      }
-    }
-  };
 
   const peelAtPoint = (x: number, y: number) => {
     const s = simRef.current;
@@ -542,7 +516,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     for (const sh of s.shells) {
       if (sh.removed) continue;
       const ec = eggCenters[sh.eggIdx];
-      if (Math.hypot(x - (ec.cx + sh.ox), y - (ec.cy + sh.oy)) <= 36) {
+      if (Math.hypot(x - (ec.cx + sh.ox), y - (ec.cy + sh.oy)) <= 40) {
         sh.removed = true;
         changed = true;
         audioManager.playEggCrack();
@@ -551,10 +525,112 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     }
     if (changed) {
       const removedCount = s.shells.filter((sh) => sh.removed).length;
-      const pct = Math.round((removedCount / s.shells.length) * 100);
-      setPeeledPct(pct);
+      setPeeledPct(Math.round((removedCount / s.shells.length) * 100));
       if (removedCount >= s.shells.length) {
         finishWithTelemetry({ stepId: step.id, prepScore: 98 });
+      }
+    }
+  };
+
+  const tryChopAtPoint = (x: number, y: number, prevY: number, dy: number) => {
+    const s = simRef.current;
+    if (s.chopCount >= s.totalChops) return;
+    const len = 340;
+    const startX = 480 - len / 2;
+    const sliceW = len / s.totalChops;
+    const targetX = startX + sliceW * (s.chopCount + 1);
+    const crossed =
+      (prevY < 355 && y >= 355) ||
+      (prevY > 355 && y <= 355) ||
+      (Math.abs(y - 355) < 72 && Math.abs(dy) > 8);
+    if (crossed && Math.abs(x - targetX) <= Math.max(54, sliceW * 0.8)) {
+      const acc = Math.max(68, Math.round(100 - Math.abs(x - targetX) * 0.55));
+      s.chopScores.push(acc);
+      s.chopCount += 1;
+      s.chopDip = 1;
+      setChopDone(s.chopCount);
+      audioManager.playChop(acc / 100);
+      const crumbColor =
+        step.ingredientArt === 'tomato'
+          ? '#E04833'
+          : step.ingredientArt === 'garlic'
+          ? '#F3E5C2'
+          : step.ingredientArt === 'pork_belly'
+          ? '#DC857C'
+          : '#4E9E47';
+      particlesRef.current.burstChopCrumbs(targetX, 355, crumbColor, 9);
+      if (s.chopCount >= s.totalChops) {
+        const avg = Math.round(
+          s.chopScores.reduce((a, b) => a + b, 0) / s.chopScores.length
+        );
+        audioManager.playVoice('chop_done');
+        finishWithTelemetry({ stepId: step.id, chopAccuracy: avg });
+      }
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const { x, y } = getLogicalCoords(e);
+    const s = simRef.current;
+    s.pointerDown = true;
+    s.px = x;
+    s.py = y;
+    s.prevPx = x;
+    s.prevPy = y;
+    s.lastInteractTime = s.time;
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    if (step.mechanic === 'wash') {
+      if (x >= 420 && x <= 605 && y >= 130 && y <= 245) toggleFaucet();
+    } else if (step.mechanic === 'chop') {
+      tryChopAtPoint(x, y, y - 20, 20);
+    } else if (step.mechanic === 'crack_egg') {
+      if (s.shellDroplet) {
+        s.shellDroplet = false;
+        audioManager.playCeramicClink();
+        particlesRef.current.burstSparkles(480, 325, 8, '#FFF5C2');
+        return;
+      }
+      if (s.crackCount < 2) {
+        const hitIdeal = s.meterPos >= 0.34 && s.meterPos <= 0.66;
+        const score = hitIdeal ? 100 : s.meterPos >= 0.22 && s.meterPos <= 0.78 ? 82 : 66;
+        s.crackScores.push(score);
+        s.shellSplitTimer = 0.55;
+        if (s.meterPos > 0.78) {
+          s.shellDroplet = true;
+          audioManager.playSoftOops();
+        } else {
+          audioManager.playEggCrack();
+        }
+        s.crackCount += 1;
+        setCrackCount(s.crackCount);
+        particlesRef.current.burstSparkles(480, 332, 10, '#FFD166');
+        if (s.crackCount >= 2 && !s.shellDroplet) {
+          const avg = Math.round(
+            s.crackScores.reduce((a, b) => a + b, 0) / s.crackScores.length
+          );
+          finishWithTelemetry({ stepId: step.id, prepScore: avg });
+        }
+      }
+    } else if (step.mechanic === 'peel_quail') {
+      peelAtPoint(x, y);
+    } else if (step.mechanic === 'season') {
+      const positions = getSeasonContainerPositions();
+      for (const p of positions) {
+        if (Math.hypot(x - p.x, y - (p.y + 12)) <= 56) {
+          handleAddSeasoning(p.spec.id, p.x);
+          break;
+        }
+      }
+    } else if (step.mechanic === 'cook') {
+      // Allow clicking directly on the physical stove knob on the right!
+      if (Math.hypot(x - 815, y - 365) <= 64) {
+        const nextLevel = ((s.heat + 1) % 4) as HeatLevel;
+        handleSetHeat(nextLevel);
+      }
+    } else if (step.mechanic === 'plate') {
+      if (Math.hypot(x - s.dishX, y - s.dishY) <= 115 && !s.plated) {
+        s.draggingDish = true;
       }
     }
   };
@@ -574,91 +650,48 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     if (step.mechanic === 'wash') {
       s.ingX = Math.max(250, Math.min(710, x));
       s.ingY = Math.max(295, Math.min(430, y));
-      if (s.faucetOn && dist > 2) {
-        const underWater = Math.abs(s.ingX - 480) < 110;
-        if (underWater) {
-          particlesRef.current.burstWater(s.ingX, 345, 2);
-          let remaining = 0;
-          for (const d of s.dust) {
-            if (d.alpha > 0.04) {
-              d.alpha = Math.max(0, d.alpha - dist * 0.0042);
-            }
-            remaining += d.alpha;
-          }
-          const pct = Math.round((1 - remaining / s.dust.length) * 100);
-          s.cleanPct = Math.min(100, pct);
-          setWashPct(s.cleanPct);
-          if (s.cleanPct >= 97 && !completedRef.current) {
-            s.dust.forEach((d) => (d.alpha = 0));
-            setWashPct(100);
-            audioManager.playVoice('wash_done');
-            finishWithTelemetry({ stepId: step.id, washCleanliness: 100 });
-          }
+      if (s.faucetOn && dist > 2 && Math.abs(s.ingX - 480) < 118) {
+        particlesRef.current.burstWater(s.ingX, 345, 2);
+        let remaining = 0;
+        for (const d of s.dust) {
+          if (d.alpha > 0.04) d.alpha = Math.max(0, d.alpha - dist * 0.0046);
+          remaining += d.alpha;
+        }
+        const pct = Math.round((1 - remaining / s.dust.length) * 100);
+        s.cleanPct = Math.min(100, pct);
+        setWashPct(s.cleanPct);
+        if (s.cleanPct >= 97 && !completedRef.current) {
+          s.dust.forEach((d) => (d.alpha = 0));
+          setWashPct(100);
+          audioManager.playVoice('wash_done');
+          finishWithTelemetry({ stepId: step.id, washCleanliness: 100 });
         }
       }
     } else if (step.mechanic === 'chop') {
-      const len = 340;
-      const startX = 480 - len / 2;
-      const sliceW = len / s.totalChops;
-      if (s.chopCount < s.totalChops) {
-        const targetX = startX + sliceW * (s.chopCount + 1);
-        const crossed =
-          (s.prevPy < 345 && y >= 345) ||
-          (s.prevPy > 345 && y <= 345) ||
-          (Math.abs(y - 345) < 62 && Math.abs(dy) > 10);
-        if (crossed && Math.abs(x - targetX) <= Math.max(46, sliceW * 0.72)) {
-          const acc = Math.max(60, Math.round(100 - Math.abs(x - targetX) * 0.7));
-          s.chopScores.push(acc);
-          s.chopCount += 1;
-          s.knifeFlash = 0.25;
-          s.knifeX = targetX;
-          setChopDone(s.chopCount);
-          audioManager.playChop(acc / 100);
-          const crumbColor =
-            step.ingredientArt === 'tomato'
-              ? '#E04833'
-              : step.ingredientArt === 'garlic'
-              ? '#F3E5C2'
-              : step.ingredientArt === 'pork_belly'
-              ? '#DC857C'
-              : '#4E9E47';
-          particlesRef.current.burstChopCrumbs(targetX, 345, crumbColor, 8);
-          if (s.chopCount >= s.totalChops) {
-            const avg = Math.round(
-              s.chopScores.reduce((a, b) => a + b, 0) / s.chopScores.length
-            );
-            audioManager.playVoice('chop_done');
-            finishWithTelemetry({ stepId: step.id, chopAccuracy: avg });
-          }
-        }
-      }
+      tryChopAtPoint(x, y, s.prevPy, dy);
     } else if (step.mechanic === 'whisk_egg' || step.mechanic === 'roll_meat') {
       const angle = Math.atan2(y - 335, x - 480);
       const r = Math.hypot(x - 480, y - 335);
-      if (r > 22 && r < 165 && s.lastAngle !== null) {
+      if (r > 18 && r < 175 && s.lastAngle !== null) {
         let delta = angle - s.lastAngle;
         if (delta > Math.PI) delta -= Math.PI * 2;
         if (delta < -Math.PI) delta += Math.PI * 2;
         const mag = Math.abs(delta);
-        if (mag > 0.04 && mag < 1.2) {
+        if (mag > 0.03 && mag < 1.25) {
           if (step.mechanic === 'whisk_egg') {
-            s.whiskProgress = Math.min(100, s.whiskProgress + mag * 8.5);
+            s.whiskProgress = Math.min(100, s.whiskProgress + mag * 9.5);
             if (Math.random() < 0.16) audioManager.playCeramicClink();
             setWhiskPct(Math.round(s.whiskProgress));
-            if (s.whiskProgress >= 100) {
-              finishWithTelemetry({ stepId: step.id, prepScore: 98 });
-            }
+            if (s.whiskProgress >= 100) finishWithTelemetry({ stepId: step.id, prepScore: 98 });
           } else {
-            s.currentBallProgress += mag * 18;
+            s.currentBallProgress += mag * 20;
             if (s.currentBallProgress >= 100) {
               s.currentBallProgress = 0;
               s.meatballs += 1;
               setMeatballsDone(s.meatballs);
               audioManager.playCeramicClink();
               particlesRef.current.burstSparkles(480, 335, 8, '#FFE38C');
-              if (s.meatballs >= 5) {
-                finishWithTelemetry({ stepId: step.id, prepScore: 96 });
-              }
+              if (s.meatballs >= 5) finishWithTelemetry({ stepId: step.id, prepScore: 96 });
             }
           }
         }
@@ -668,13 +701,11 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
       peelAtPoint(x, y);
     } else if (step.mechanic === 'cook') {
       if (step.cookSubType === 'sweet_soup') {
-        // Ladle sweeps foam blobs on the soup surface
         for (const f of s.foam) {
-          if (f.alive && Math.hypot(x - f.x, y - f.y) <= f.r + 30) {
+          if (f.alive && Math.hypot(x - f.x, y - f.y) <= f.r + 34) {
             f.alive = false;
             s.foamCleared += 1;
-            const clarity = Math.round((s.foamCleared / s.foam.length) * 100);
-            setCookBonusPct(Math.max(20, clarity));
+            setCookBonusPct(Math.max(20, Math.round((s.foamCleared / s.foam.length) * 100)));
             audioManager.playCeramicClink();
             particlesRef.current.burstSparkles(f.x, f.y, 6, '#C8F4FF');
             if (s.foamCleared >= s.foam.length && !s.skimPrompted) {
@@ -683,10 +714,9 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
             }
           }
         }
-      } else if (dist > 6 && Math.hypot(x - 480, y - 332) < 175) {
-        // Stirring pan keeps crispness high & evens cooking
-        s.stirCooldown = 0.8;
-        s.crispness = Math.min(100, s.crispness + 0.65);
+      } else if (dist > 6 && Math.hypot(x - 480, y - 336) < 175) {
+        s.stirCooldown = 0.85;
+        s.crispness = Math.min(100, s.crispness + 0.72);
         setCookBonusPct(Math.round(s.crispness));
         if (s.heat > 0 && Math.random() < 0.14) {
           audioManager.playCeramicClink();
@@ -696,7 +726,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     } else if (step.mechanic === 'plate' && s.draggingDish && !s.plated) {
       s.dishX = Math.max(150, Math.min(820, x));
       s.dishY = Math.max(210, Math.min(440, y));
-      if (Math.hypot(s.dishX - 675, s.dishY - 325) <= 85) {
+      if (Math.hypot(s.dishX - 682, s.dishY - 330) <= 92) {
         s.draggingDish = false;
         handleSnapPlateToTable();
       }
@@ -719,7 +749,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     }
   };
 
-  // Main 60fps requestAnimationFrame loop
+  // Main 60fps Canvas loop
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -733,7 +763,6 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
-
     lastTsRef.current = performance.now();
 
     const frame = (ts: number) => {
@@ -742,9 +771,13 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
       const s = simRef.current;
       s.time += dt;
 
-      // Simulation update
+      if (s.chopDip > 0) s.chopDip = Math.max(0, s.chopDip - dt * 5.2);
+      if (s.shellSplitTimer > 0) s.shellSplitTimer = Math.max(0, s.shellSplitTimer - dt);
+      if (s.pourTimer > 0) s.pourTimer = Math.max(0, s.pourTimer - dt);
+      if (s.flipAnim > 0) s.flipAnim = Math.max(0, s.flipAnim - dt);
+
       if (step.mechanic === 'crack_egg') {
-        s.meterPos += s.meterDir * dt * 0.85;
+        s.meterPos += s.meterDir * dt * 0.82;
         if (s.meterPos >= 1) {
           s.meterPos = 1;
           s.meterDir = -1;
@@ -752,21 +785,15 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
           s.meterPos = 0;
           s.meterDir = 1;
         }
-      } else if (step.mechanic === 'wash' && s.faucetOn) {
-        if (Math.random() < 0.25) {
-          particlesRef.current.burstWater(480, 385, 1);
-        }
-      } else if (step.mechanic === 'chop' && s.knifeFlash > 0) {
-        s.knifeFlash = Math.max(0, s.knifeFlash - dt);
+      } else if (step.mechanic === 'wash' && s.faucetOn && Math.random() < 0.25) {
+        particlesRef.current.burstWater(480, 385, 1);
       } else if (step.mechanic === 'cook' && !s.cookFinished && !s.overcooked) {
         if (s.heat > 0) {
           const heatRateMap: Record<HeatLevel, number> = { 0: 0, 1: 0.048, 2: 0.088, 3: 0.14 };
           let rate = heatRateMap[s.heat];
-          if (step.cookSubType === 'morning_glory') {
-            rate = s.heat === 3 ? 0.11 : heatRateMap[s.heat] * 0.8;
-          } else if (step.cookSubType === 'braised_pork') {
-            rate = s.heat === 1 ? 0.068 : heatRateMap[s.heat] * 1.15;
-          }
+          if (step.cookSubType === 'morning_glory') rate = s.heat === 3 ? 0.11 : heatRateMap[s.heat] * 0.8;
+          else if (step.cookSubType === 'braised_pork') rate = s.heat === 1 ? 0.068 : heatRateMap[s.heat] * 1.15;
+
           s.doneness = Math.min(1.06, s.doneness + rate * dt);
           setDonenessPct(Math.round(Math.min(100, s.doneness * 100)));
 
@@ -780,8 +807,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
             setCookBonusPct(Math.round(s.crispness));
           }
 
-          // Helpful audio nudges
-          if (step.cookSubType === 'omelette' && s.doneness > 0.36 && !s.flipped && !s.flipPrompted) {
+          if (step.cookSubType === 'omelette' && s.doneness > 0.34 && !s.flipped && !s.flipPrompted) {
             s.flipPrompted = true;
             audioManager.playVoice('flip_now');
           }
@@ -789,27 +815,19 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
             s.lowerHeatPrompted = true;
             audioManager.playVoice('lower_heat_tip');
           }
-          if (s.doneness >= 0.58 && !s.turnOffPrompted) {
+          if (s.doneness >= 0.56 && !s.turnOffPrompted) {
             s.turnOffPrompted = true;
             setCookReadyNotice(true);
             audioManager.playVoice('safety_turn_off_stove');
           }
 
-          // Particles synced to heat level
-          if (Math.random() < s.heat * 0.14) {
-            particlesRef.current.emitSteam(480, 315, 130);
-          }
-          if (
-            (step.cookSubType === 'sweet_soup' || step.cookSubType === 'braised_pork') &&
-            Math.random() < s.heat * 0.18
-          ) {
+          if (Math.random() < s.heat * 0.14) particlesRef.current.emitSteam(480, 315, 130);
+          if ((step.cookSubType === 'sweet_soup' || step.cookSubType === 'braised_pork') && Math.random() < s.heat * 0.18) {
             particlesRef.current.emitBubble(480, 330, 140);
           } else if (Math.random() < s.heat * 0.16) {
             particlesRef.current.emitOilPop(480, 328, 130);
           }
-          if (s.doneness > 0.84 && Math.random() < 0.32) {
-            particlesRef.current.emitSmoke(480, 305, 140);
-          }
+          if (s.doneness > 0.84 && Math.random() < 0.32) particlesRef.current.emitSmoke(480, 305, 140);
 
           if (s.doneness >= 0.99) {
             s.overcooked = true;
@@ -836,28 +854,17 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
           ? 'table'
           : 'counter';
       drawKitchenBackdrop(ctx, s.time, variant);
-
       const showGuide = s.time - s.lastInteractTime > 2.4 || s.time < 2.2;
 
-      if (step.mechanic === 'wash') {
-        renderWashScene(ctx, s, step, showGuide);
-      } else if (step.mechanic === 'chop') {
-        renderChopScene(ctx, s, step, showGuide);
-      } else if (step.mechanic === 'crack_egg') {
-        renderCrackEggScene(ctx, s, showGuide);
-      } else if (step.mechanic === 'whisk_egg') {
-        renderWhiskScene(ctx, s, showGuide);
-      } else if (step.mechanic === 'roll_meat') {
-        renderRollMeatScene(ctx, s, showGuide);
-      } else if (step.mechanic === 'peel_quail') {
-        renderPeelQuailScene(ctx, s, showGuide);
-      } else if (step.mechanic === 'season') {
-        renderSeasonScene(ctx, recipe, s, seasonAdded);
-      } else if (step.mechanic === 'cook') {
-        renderCookScene(ctx, recipe, step.cookSubType ?? 'omelette', s, showGuide);
-      } else if (step.mechanic === 'plate') {
-        renderPlateScene(ctx, recipe, s, showGuide);
-      }
+      if (step.mechanic === 'wash') renderWashScene(ctx, s, step, showGuide);
+      else if (step.mechanic === 'chop') renderChopScene(ctx, s, step, showGuide);
+      else if (step.mechanic === 'crack_egg') renderCrackEggScene(ctx, s, showGuide);
+      else if (step.mechanic === 'whisk_egg') renderWhiskScene(ctx, s, showGuide);
+      else if (step.mechanic === 'roll_meat') renderRollMeatScene(ctx, s, showGuide);
+      else if (step.mechanic === 'peel_quail') renderPeelQuailScene(ctx, s, showGuide);
+      else if (step.mechanic === 'season') renderSeasonScene(ctx, recipe, step, s, seasonAdded, getSeasonContainerPositions());
+      else if (step.mechanic === 'cook') renderCookScene(ctx, step.cookSubType ?? 'omelette', s, showGuide);
+      else if (step.mechanic === 'plate') renderPlateScene(ctx, recipe, s, showGuide);
 
       particlesRef.current.draw(ctx);
       rafRef.current = requestAnimationFrame(frame);
@@ -867,7 +874,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
-  }, [recipe, step, seasonAdded]);
+  }, [recipe, step, seasonAdded, getSeasonContainerPositions]);
 
   const seasoningEval =
     step.mechanic === 'season'
@@ -876,8 +883,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
 
   return (
     <div className="relative flex flex-col gap-2 w-full h-full">
-      {/* Main Interactive High-DPI Canvas */}
-      <div className="relative w-full aspect-[16/9] max-h-[62vh] mx-auto rounded-3xl overflow-hidden border-4 border-[#9E6B40] shadow-[0_10px_28px_rgba(88,48,20,0.22)] bg-[#F7E5C4]">
+      <div className="relative w-full aspect-[16/9] max-h-[62vh] mx-auto rounded-3xl overflow-hidden border-4 border-[#7C4F2B] shadow-[0_10px_28px_rgba(62,42,30,0.28)] bg-[#F7E5C4]">
         <canvas
           ref={canvasRef}
           onPointerDown={handlePointerDown}
@@ -887,47 +893,86 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
           className="w-full h-full block touch-none cursor-pointer"
         />
 
-        {/* Subtle instruction chip at top-left */}
-        <div className="pointer-events-none absolute top-2.5 left-3 right-3 flex items-center justify-between gap-2">
-          <div className="bg-[#FFF8EB]/92 backdrop-blur-xs border-2 border-[#C89A67] rounded-2xl px-3 py-1 text-xs md:text-sm font-bold text-[#5A361B] shadow-sm">
+        {/* Top HUD Strip */}
+        <div className="pointer-events-none absolute top-2.5 left-3 right-3 flex items-start justify-between gap-2">
+          <div className="bg-[#FFF8EB]/94 backdrop-blur-xs border-2 border-[#B98552] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#4A2E19] shadow-sm">
             {hintText}
           </div>
 
           {step.mechanic === 'wash' && (
-            <div className="bg-[#FFF8EB]/95 border-2 border-[#5DA9D6] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#236B94]">
+            <div className="bg-[#FFF8EB]/95 border-2 border-[#4B9FD0] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#1E5D82] shrink-0">
               Sạch: {washPct}%
             </div>
           )}
           {step.mechanic === 'chop' && (
-            <div className="bg-[#FFF8EB]/95 border-2 border-[#D9822B] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#8B4B13]">
+            <div className="bg-[#FFF8EB]/95 border-2 border-[#D9822B] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#8B4B13] shrink-0">
               Đã cắt: {chopDone}/{step.chopCount ?? 5}
             </div>
           )}
           {step.mechanic === 'crack_egg' && (
-            <div className="bg-[#FFF8EB]/95 border-2 border-[#E59F3C] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#8B5212]">
+            <div className="bg-[#FFF8EB]/95 border-2 border-[#E59F3C] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#8B5212] shrink-0">
               Trứng: {crackCount}/2
             </div>
           )}
           {step.mechanic === 'whisk_egg' && (
-            <div className="bg-[#FFF8EB]/95 border-2 border-[#E59F3C] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#8B5212]">
-              Đánh đều: {whiskPct}%
+            <div className="bg-[#FFF8EB]/95 border-2 border-[#E59F3C] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#8B5212] shrink-0">
+              Đánh bông: {whiskPct}%
             </div>
           )}
           {step.mechanic === 'roll_meat' && (
-            <div className="bg-[#FFF8EB]/95 border-2 border-[#C96B5E] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#803329]">
+            <div className="bg-[#FFF8EB]/95 border-2 border-[#C96B5E] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#803329] shrink-0">
               Viên thịt: {meatballsDone}/5
             </div>
           )}
           {step.mechanic === 'peel_quail' && (
-            <div className="bg-[#FFF8EB]/95 border-2 border-[#B37A4C] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#6E4423]">
+            <div className="bg-[#FFF8EB]/95 border-2 border-[#B37A4C] rounded-2xl px-3 py-1 text-xs md:text-sm font-extrabold text-[#6E4423] shrink-0">
               Đã bóc: {peeledPct}%
             </div>
           )}
         </div>
 
+        {/* Clear 3-Item Checklist Overlay during Cooking */}
+        {step.mechanic === 'cook' && !overcookedModal && (
+          <div className="pointer-events-none absolute left-3 top-12 bg-[#FFF8EB]/92 border-2 border-[#B98552] rounded-2xl px-3 py-2 text-[11px] font-extrabold text-[#4A2E19] shadow-md flex flex-col gap-1 max-w-[205px]">
+            <div className={heatLevel > 0 || donenessPct > 0 ? 'text-[#2E7D32]' : ''}>
+              {heatLevel > 0 || donenessPct > 0 ? '✅' : '①'} Bật nút lửa bếp
+            </div>
+            {step.cookSubType === 'omelette' && (
+              <div className={flipped ? 'text-[#2E7D32]' : ''}>
+                {flipped ? '✅' : '②'} Lật mặt trứng khi vàng
+              </div>
+            )}
+            {step.cookSubType === 'sweet_soup' && (
+              <div className={cookBonusPct >= 80 ? 'text-[#2E7D32]' : ''}>
+                {cookBonusPct >= 80 ? '✅' : '②'} Quét vá vớt bọt ({cookBonusPct}%)
+              </div>
+            )}
+            {step.cookSubType === 'morning_glory' && (
+              <div className={cookBonusPct >= 80 ? 'text-[#2E7D32]' : ''}>
+                {cookBonusPct >= 80 ? '✅' : '②'} Đảo nhanh tay ({cookBonusPct}%)
+              </div>
+            )}
+            {step.cookSubType === 'braised_pork' && (
+              <div className={donenessPct > 28 && heatLevel === 1 ? 'text-[#2E7D32]' : ''}>
+                {donenessPct > 28 && heatLevel === 1 ? '✅' : '②'} Hạ Lửa Nhỏ liu riu
+              </div>
+            )}
+            <div className={cookReadyNotice ? 'text-[#C93B2B] animate-pulse' : ''}>
+              {cookReadyNotice ? '③ Vặn TẮT BẾP ngay!' : '③ Chờ vùng xanh rồi Tắt Bếp'}
+            </div>
+          </div>
+        )}
+
+        {/* Friendly early stove-off message */}
+        {earlyOffWarning && !overcookedModal && (
+          <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 bg-[#FFF3CD] border-2 border-[#D99B26] text-[#6E440C] rounded-2xl px-4 py-1.5 text-xs font-extrabold shadow-lg">
+            Món ăn còn chưa tới vùng màu xanh lá nè con, mình bật lửa nấu thêm chút nha!
+          </div>
+        )}
+
         {/* Gentle Retry Overlay if Overcooked */}
         {overcookedModal && (
-          <div className="absolute inset-0 bg-[#3B2314]/55 backdrop-blur-[2px] flex items-center justify-center p-4 z-20">
+          <div className="absolute inset-0 bg-[#3B2314]/58 backdrop-blur-[2px] flex items-center justify-center p-4 z-20">
             <div className="bg-[#FFF7E8] border-4 border-[#D97843] rounded-3xl p-5 max-w-md text-center shadow-2xl">
               <div className="text-3xl mb-1">😅🔥</div>
               <h3 className="font-display text-xl font-bold text-[#6E3019]">
@@ -961,8 +1006,8 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
         )}
       </div>
 
-      {/* Tactile Bottom Control Dock tailored to each mini-mechanic */}
-      <div className="bg-[#FFF7E8]/95 border-2 border-[#C89A67] rounded-2xl px-3 py-2 shadow-sm min-h-[68px] flex flex-wrap items-center justify-center gap-2.5">
+      {/* Tactile Bottom Control Dock */}
+      <div className="bg-[#FFF7E8]/95 border-2 border-[#B98552] rounded-2xl px-3 py-2 shadow-sm min-h-[64px] flex flex-wrap items-center justify-center gap-2.5">
         {step.mechanic === 'wash' && (
           <>
             <button
@@ -988,7 +1033,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
 
         {step.mechanic === 'chop' && (
           <div className="flex items-center gap-3 text-sm font-bold text-[#6E401F]">
-            <span>🐱 Mẹo an toàn: Khum các ngón tay lại khi giữ nguyên liệu nha!</span>
+            <span>🐱 Cầm dao vuốt cắt qua từng vạch sáng nhé! Tay trái luôn khum gọn an toàn.</span>
             <div className="w-32 h-3.5 bg-[#E6D6BC] rounded-full overflow-hidden border border-[#C2A072]">
               <div
                 className="h-full bg-[#E59F3C] transition-all duration-150"
@@ -1006,9 +1051,9 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
             <Sparkles className="w-4 h-4 text-[#E59F3C]" />
             <span>
               {step.mechanic === 'crack_egg'
-                ? 'Chạm thẳng vào tô khi kim chỉ vào vùng màu xanh lá!'
+                ? 'Chạm vào tô sứ đúng lúc kim chỉ vào vùng xanh lá để tách đôi vỏ trứng!'
                 : step.mechanic === 'whisk_egg'
-                ? 'Xoay vòng tròn liên tục trong lòng tô sứ hoa lam.'
+                ? 'Xoay vòng tròn đôi đũa tre liên tục trong lòng tô sứ hoa lam.'
                 : step.mechanic === 'roll_meat'
                 ? `Đã vo được ${meatballsDone}/5 viên thịt tròn đều.`
                 : 'Chạm hoặc xoa lên các mảnh vỏ trứng cút đốm nâu.'}
@@ -1018,7 +1063,6 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
 
         {step.mechanic === 'season' && (
           <div className="w-full flex flex-wrap items-center justify-between gap-2">
-            {/* Spoon size selector */}
             <div className="flex items-center gap-1.5 bg-[#F2E3C9] p-1 rounded-xl">
               <button
                 type="button"
@@ -1040,7 +1084,6 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
               </button>
             </div>
 
-            {/* Ingredient jar buttons */}
             <div className="flex flex-wrap items-center gap-1.5">
               {(step.seasoningSpecs ?? []).map((spec) => {
                 const meta = SEASONING_META[spec.id];
@@ -1062,7 +1105,6 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
               })}
             </div>
 
-            {/* Taste gauge + reset/confirm */}
             <div className="flex items-center gap-2">
               {seasoningEval && (
                 <span
@@ -1093,7 +1135,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
                 onClick={handleConfirmSeasoning}
                 className="px-3.5 py-1.5 rounded-xl bg-[#4E9B5B] hover:bg-[#3F854B] text-white text-xs font-extrabold shadow active:scale-95 transition"
               >
-                Xong bước này
+                Xong bước này →
               </button>
             </div>
           </div>
@@ -1101,7 +1143,6 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
 
         {step.mechanic === 'cook' && (
           <div className="w-full flex flex-wrap items-center justify-between gap-2">
-            {/* Stove heat buttons */}
             <div className="flex items-center gap-1.5">
               {HEAT_LABELS.map((h) => {
                 const active = heatLevel === h.level;
@@ -1124,69 +1165,42 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
               })}
             </div>
 
-            {/* Doneness Meter */}
             <div className="flex items-center gap-2 flex-1 min-w-[180px] max-w-[300px]">
               <span className="text-[11px] font-extrabold text-[#5A361B] whitespace-nowrap">
                 Độ chín
               </span>
               <div className="relative flex-1 h-4 bg-[#E6D7BE] rounded-full overflow-hidden border border-[#9E764E]">
-                {/* Ideal green target zone */}
                 <div
                   className="absolute top-0 bottom-0 bg-[#52B788]/45 border-x border-[#2D6A4F]"
                   style={{ left: '56%', width: '28%' }}
                 />
-                <div
-                  className="absolute top-0 bottom-0 right-0 bg-[#E63946]/35"
-                  style={{ width: '10%' }}
-                />
+                <div className="absolute top-0 bottom-0 right-0 bg-[#E63946]/35" style={{ width: '10%' }} />
                 <div
                   className={`relative h-full transition-all duration-100 ${
-                    donenessPct >= 90
-                      ? 'bg-[#D93D2B]'
-                      : donenessPct >= 56
-                      ? 'bg-[#3EA65B]'
-                      : 'bg-[#F09D38]'
+                    donenessPct >= 90 ? 'bg-[#D93D2B]' : donenessPct >= 56 ? 'bg-[#3EA65B]' : 'bg-[#F09D38]'
                   }`}
                   style={{ width: `${Math.min(100, donenessPct)}%` }}
                 />
               </div>
-              <span className="text-xs font-extrabold text-[#5A361B] w-9 text-right">
-                {donenessPct}%
-              </span>
+              <span className="text-xs font-extrabold text-[#5A361B] w-9 text-right">{donenessPct}%</span>
             </div>
 
-            {/* Context action buttons */}
             <div className="flex items-center gap-1.5">
               {step.cookSubType === 'omelette' && (
                 <button
                   type="button"
-                  disabled={flipped || donenessPct < 25}
+                  disabled={flipped || donenessPct < 22}
                   onClick={handleFlipOmelette}
                   className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition active:scale-95 ${
                     flipped
                       ? 'bg-[#D8F3DC] text-[#2D6A4F]'
-                      : donenessPct >= 25
+                      : donenessPct >= 22
                       ? 'bg-[#F29F33] hover:bg-[#DD8A22] text-white shadow animate-pulse'
                       : 'bg-[#E5DAC8] text-[#9A8A76]'
                   }`}
                 >
                   {flipped ? 'Đã lật mặt ✓' : 'Lật mặt trứng'}
                 </button>
-              )}
-              {step.cookSubType === 'sweet_soup' && (
-                <span className="px-2.5 py-1 rounded-xl bg-[#E3F4F8] text-[#22677E] text-xs font-extrabold">
-                  Trong canh: {cookBonusPct}%
-                </span>
-              )}
-              {step.cookSubType === 'morning_glory' && (
-                <span className="px-2.5 py-1 rounded-xl bg-[#E1F4E2] text-[#2D6E37] text-xs font-extrabold">
-                  Xanh giòn: {cookBonusPct}%
-                </span>
-              )}
-              {cookReadyNotice && heatLevel > 0 && (
-                <span className="text-[11px] font-extrabold text-[#C93B2B] animate-pulse">
-                  Bấm Tắt Bếp!
-                </span>
               )}
               {cookReadyNotice && (
                 <button
@@ -1235,7 +1249,7 @@ export const KitchenCanvas: React.FC<KitchenCanvasProps> = ({
   );
 };
 
-// ===== Sub-renderers keeping KitchenCanvas crisp & vivid =====
+// ===== Realistic Cozy Ghibli Sub-renderers =====
 
 function renderWashScene(
   ctx: CanvasRenderingContext2D,
@@ -1243,55 +1257,104 @@ function renderWashScene(
   step: StepDefinition,
   showGuide: boolean
 ) {
-  // Stainless sink basin
-  drawRoundedRect(ctx, 210, 225, 540, 265, 36);
-  ctx.fillStyle = '#D7E0E6';
+  // 3D Recessed stainless sink basin
+  drawRoundedRect(ctx, 195, 206, 570, 290, 36);
+  ctx.fillStyle = '#B8C6CE';
   ctx.fill();
-  ctx.strokeStyle = '#7E8F9C';
-  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#3E2A1E';
+  ctx.lineWidth = 4;
   ctx.stroke();
 
-  drawRoundedRect(ctx, 232, 245, 496, 225, 28);
-  ctx.fillStyle = '#BCCBD4';
+  drawRoundedRect(ctx, 218, 228, 524, 248, 28);
+  const sinkGrad = ctx.createLinearGradient(0, 228, 0, 476);
+  sinkGrad.addColorStop(0, '#D7E3EA');
+  sinkGrad.addColorStop(1, '#AABAC4');
+  ctx.fillStyle = sinkGrad;
   ctx.fill();
+  ctx.strokeStyle = '#6A7B87';
+  ctx.lineWidth = 3;
+  ctx.stroke();
 
-  // Sink drain
+  // Stainless drain strainer with holes
   ctx.fillStyle = '#53626C';
   ctx.beginPath();
-  ctx.arc(480, 405, 18, 0, Math.PI * 2);
+  ctx.arc(480, 412, 22, 0, Math.PI * 2);
   ctx.fill();
+  ctx.fillStyle = '#343F47';
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI * 2 * i) / 6;
+    ctx.beginPath();
+    ctx.arc(480 + Math.cos(a) * 10, 412 + Math.sin(a) * 10, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  // Woven bamboo colander basket moving with pointer
+  // Woven rattan colander basket with side handles
   const bx = s.ingX;
   const by = s.ingY;
   ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.16)';
+  ctx.fillStyle = 'rgba(40,56,66,0.22)';
   ctx.beginPath();
-  ctx.ellipse(bx, by + 16, 138, 62, 0, 0, Math.PI * 2);
+  ctx.ellipse(bx, by + 16, 146, 66, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#DFC086';
-  ctx.strokeStyle = '#8F6432';
-  ctx.lineWidth = 5;
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = '#C99853';
+    ctx.strokeStyle = '#3E2A1E';
+    ctx.lineWidth = 3;
+    drawRoundedRect(ctx, bx + side * 130 - 16, by - 16, 32, 32, 10);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#E4C488';
+  ctx.strokeStyle = '#3E2A1E';
+  ctx.lineWidth = 3.5;
   ctx.beginPath();
-  ctx.ellipse(bx, by, 132, 58, 0, 0, Math.PI * 2);
+  ctx.ellipse(bx, by, 134, 60, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Draw ingredient bundle inside basket
+  // Mesh basket weave cross-lines
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(bx, by, 126, 53, 0, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(130, 86, 34, 0.35)';
+  ctx.lineWidth = 2;
+  for (let lx = -130; lx <= 130; lx += 22) {
+    ctx.beginPath();
+    ctx.moveTo(bx + lx, by - 60);
+    ctx.lineTo(bx + lx, by + 60);
+    ctx.stroke();
+  }
+  for (let ly = -60; ly <= 60; ly += 18) {
+    ctx.beginPath();
+    ctx.moveTo(bx - 135, by + ly);
+    ctx.lineTo(bx + 135, by + ly);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Fresh ingredients inside basket
   const art = step.ingredientArt ?? 'scallion';
   if (art === 'tomato') {
-    for (const [dx, dy] of [[-45, -8], [18, -14], [48, 12], [-8, 16]]) {
+    for (const [dx, dy] of [[-46, -8], [18, -14], [48, 12], [-8, 16]]) {
       ctx.fillStyle = '#DC4634';
+      ctx.strokeStyle = '#3E2A1E';
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.arc(bx + dx, by + dy, 30, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.28)';
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
       ctx.beginPath();
       ctx.arc(bx + dx - 9, by + dy - 9, 8, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#3F8E3B';
-      ctx.fillRect(bx + dx - 4, by + dy - 34, 8, 12);
+      // Star green calyx
+      ctx.fillStyle = '#3E8F39';
+      ctx.beginPath();
+      ctx.ellipse(bx + dx, by + dy - 26, 12, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
   } else if (art === 'pork_belly') {
     drawRoundedRect(ctx, bx - 90, by - 30, 180, 60, 18);
@@ -1299,7 +1362,7 @@ function renderWashScene(
     ctx.fill();
     ctx.fillStyle = '#FFF0E4';
     ctx.fillRect(bx - 88, by - 6, 176, 16);
-    ctx.strokeStyle = '#8A3F3A';
+    ctx.strokeStyle = '#3E2A1E';
     ctx.lineWidth = 3;
     drawRoundedRect(ctx, bx - 90, by - 30, 180, 60, 18);
     ctx.stroke();
@@ -1307,20 +1370,23 @@ function renderWashScene(
     for (let i = 0; i < 4; i++) {
       const oy = by - 22 + i * 14;
       ctx.fillStyle = i % 2 === 0 ? '#49A24B' : '#35843A';
+      ctx.strokeStyle = '#1E5225';
+      ctx.lineWidth = 1.8;
       drawRoundedRect(ctx, bx - 102, oy - 8, 204, 15, 7);
       ctx.fill();
+      ctx.stroke();
       ctx.fillStyle = '#2F7D34';
       ctx.beginPath();
       ctx.ellipse(bx + 86, oy, 28, 12, (i - 1.5) * 0.14, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
     }
   }
 
-  // Dirt/sand spots that fade as washed
   for (const d of s.dust) {
     if (d.alpha <= 0.03) continue;
     ctx.globalAlpha = d.alpha;
-    ctx.fillStyle = '#7C5A3B';
+    ctx.fillStyle = '#755233';
     ctx.beginPath();
     ctx.arc(bx + d.x * 0.85, by + d.y * 0.52, d.r, 0, Math.PI * 2);
     ctx.fill();
@@ -1328,39 +1394,64 @@ function renderWashScene(
   ctx.globalAlpha = 1;
   ctx.restore();
 
-  // Faucet pipe & running stream
+  // Realistic Curved Gooseneck Faucet + Lever Handle
   ctx.save();
-  ctx.fillStyle = '#CFD8DC';
-  ctx.strokeStyle = '#60727E';
-  ctx.lineWidth = 4;
-  drawRoundedRect(ctx, 456, 145, 48, 72, 18);
-  ctx.fill();
-  ctx.stroke();
-  // Spout nozzle
-  drawRoundedRect(ctx, 464, 210, 32, 18, 6);
+  // Mounting deck base
+  ctx.fillStyle = '#CBD6DC';
+  ctx.strokeStyle = '#3E2A1E';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(480, 208, 36, 13, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
+  // Curved gooseneck spout
+  ctx.strokeStyle = '#3E2A1E';
+  ctx.lineWidth = 26;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(480, 202);
+  ctx.lineTo(480, 148);
+  ctx.quadraticCurveTo(480, 108, 520, 128);
+  ctx.quadraticCurveTo(540, 142, 480, 208);
+  ctx.stroke();
+  ctx.strokeStyle = '#D9E4EA';
+  ctx.lineWidth = 18;
+  ctx.stroke();
+
+  // Lever handle rotated by faucet state
+  ctx.save();
+  ctx.translate(544, 198);
+  ctx.rotate(s.faucetOn ? -0.52 : 0.05);
+  ctx.fillStyle = s.faucetOn ? '#4AA3D8' : '#E26A53';
+  ctx.strokeStyle = '#3E2A1E';
+  ctx.lineWidth = 2.8;
+  drawRoundedRect(ctx, -6, -12, 54, 16, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Faucet running water stream
   if (s.faucetOn) {
-    const streamGrad = ctx.createLinearGradient(468, 228, 492, 415);
-    streamGrad.addColorStop(0, 'rgba(130, 215, 255, 0.88)');
-    streamGrad.addColorStop(1, 'rgba(180, 235, 255, 0.45)');
+    const streamGrad = ctx.createLinearGradient(466, 214, 494, 412);
+    streamGrad.addColorStop(0, 'rgba(120, 212, 255, 0.92)');
+    streamGrad.addColorStop(1, 'rgba(190, 238, 255, 0.5)');
     ctx.fillStyle = streamGrad;
     const wave = Math.sin(s.time * 18) * 3;
     ctx.beginPath();
-    ctx.moveTo(468, 228);
-    ctx.lineTo(492, 228);
-    ctx.quadraticCurveTo(496 + wave, 320, 502, 415);
-    ctx.lineTo(458, 415);
-    ctx.quadraticCurveTo(464 + wave, 320, 468, 228);
+    ctx.moveTo(466, 214);
+    ctx.lineTo(494, 214);
+    ctx.quadraticCurveTo(498 + wave, 315, 508, 412);
+    ctx.lineTo(452, 412);
+    ctx.quadraticCurveTo(462 + wave, 315, 466, 214);
     ctx.closePath();
     ctx.fill();
   }
   ctx.restore();
 
   if (showGuide) {
-    if (!s.faucetOn) drawGuideHand(ctx, 480, 200, s.time, 'Mở vòi nước');
-    else drawGuideHand(ctx, 480, 345, s.time, 'Chà qua lại dưới vòi');
+    if (!s.faucetOn) drawGuideHand(ctx, 565, 192, s.time, 'Gạt mở vòi');
+    else drawGuideHand(ctx, 480, 345, s.time, 'Chà qua lại dưới nước');
   }
 }
 
@@ -1370,104 +1461,140 @@ function renderChopScene(
   step: StepDefinition,
   showGuide: boolean
 ) {
-  drawWoodenBoard(ctx, 210, 235, 540, 240);
+  drawWoodenBoard(ctx, 200, 224, 560, 260);
   const art = step.ingredientArt ?? 'scallion';
   drawIngredientOnBoard(ctx, art, 480, 355, s.chopCount, s.totalChops);
 
-  // Dashed cut guidelines
+  // Curled safe cat-paw holding hand on left
+  drawCatPawHold(ctx, 266, 336);
+
+  // Dashed cut guides
   const len = 340;
   const startX = 480 - len / 2;
   const sliceW = len / s.totalChops;
+  let nextCutX = startX + sliceW * Math.min(s.totalChops, s.chopCount + 1);
   for (let i = 1; i <= s.totalChops; i++) {
     const cutX = startX + sliceW * i;
     if (i <= s.chopCount) continue;
     const isNext = i === s.chopCount + 1;
+    if (isNext) nextCutX = cutX;
     ctx.save();
-    ctx.strokeStyle = isNext ? '#FFF6B8' : 'rgba(255,248,220,0.6)';
-    ctx.lineWidth = isNext ? 5 : 3;
+    ctx.strokeStyle = isNext ? '#FFF394' : 'rgba(255,248,220,0.58)';
+    ctx.lineWidth = isNext ? 5.5 : 3;
     ctx.setLineDash([10, 8]);
     ctx.beginPath();
-    ctx.moveTo(cutX, 272);
-    ctx.lineTo(cutX, 438);
+    ctx.moveTo(cutX, 268);
+    ctx.lineTo(cutX, 444);
     ctx.stroke();
     ctx.restore();
-
-    if (isNext && showGuide) {
-      drawGuideHand(ctx, cutX, 290 + Math.sin(s.time * 4) * 38, s.time, 'Vuốt cắt ↓');
-    }
   }
 
-  // Secondary ingredient preview badge (for tomato + tofu dish)
+  // Secondary ingredient preview badge (for tomato + tofu)
   if (step.secondaryChopArt === 'tofu') {
     ctx.save();
-    drawRoundedRect(ctx, 780, 295, 130, 120, 16);
+    drawRoundedRect(ctx, 782, 290, 140, 132, 18);
     ctx.fillStyle = '#FFFDF4';
     ctx.fill();
-    ctx.strokeStyle = '#C9B48C';
+    ctx.strokeStyle = '#3E2A1E';
     ctx.lineWidth = 3;
     ctx.stroke();
-    ctx.font = '700 13px "Nunito", sans-serif';
-    ctx.fillStyle = '#6E4A2C';
+    drawRoundedRect(ctx, 810, 316, 84, 62, 10);
+    ctx.fillStyle = '#FFF4D8';
+    ctx.fill();
+    ctx.strokeStyle = '#C9B48C';
+    ctx.stroke();
+    ctx.font = '800 13px "Nunito", sans-serif';
+    ctx.fillStyle = '#5C3A21';
     ctx.textAlign = 'center';
-    ctx.fillText('Đậu hũ kèm theo', 845, 432);
+    ctx.fillText('Đậu hũ kèm theo', 852, 405);
     ctx.restore();
   }
 
-  // Animated chef knife flash after each cut
-  if (s.knifeFlash > 0) {
-    ctx.save();
-    ctx.translate(s.knifeX, 345);
-    ctx.fillStyle = '#E8EEF2';
-    ctx.strokeStyle = '#606D78';
-    ctx.lineWidth = 2.5;
-    drawRoundedRect(ctx, -6, -85, 14, 110, 4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#734525';
-    drawRoundedRect(ctx, -8, -125, 18, 44, 6);
-    ctx.fill();
-    ctx.restore();
+  // Always-visible Chef Knife tracking pointer/next cut!
+  const knifeX = s.pointerDown ? s.px : nextCutX;
+  const knifeY = s.pointerDown ? Math.min(345, Math.max(210, s.py - 28)) : 272 + Math.sin(s.time * 4) * 14;
+  drawChefKnife(ctx, knifeX, knifeY, s.chopDip);
+
+  if (showGuide && s.chopCount < s.totalChops) {
+    drawGuideHand(ctx, nextCutX, 315 + Math.sin(s.time * 4) * 32, s.time, 'Vuốt dao cắt ↓');
   }
 }
 
 function renderCrackEggScene(ctx: CanvasRenderingContext2D, s: Record<string, any>, showGuide: boolean) {
-  drawCeramicBowl(ctx, 480, 340, 128, '#F6EFE0');
+  // Carton tray with remaining eggs on left
+  drawRoundedRect(ctx, 72, 286, 170, 128, 22);
+  ctx.fillStyle = '#D9B98C';
+  ctx.strokeStyle = '#3E2A1E';
+  ctx.lineWidth = 3;
+  ctx.fill();
+  ctx.stroke();
+  for (let i = 0; i < Math.max(0, 2 - s.crackCount); i++) {
+    ctx.fillStyle = '#F7DFC3';
+    ctx.beginPath();
+    ctx.ellipse(122 + i * 68, 350, 26, 34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
 
-  // Already cracked eggs inside bowl
+  drawCeramicBowl(ctx, 480, 340, 134, '#F6EFE0');
+
   for (let i = 0; i < s.crackCount; i++) {
-    const ox = i === 0 ? -36 : 38;
+    const ox = i === 0 ? -38 : 38;
     const oy = i === 0 ? -12 : 16;
-    ctx.fillStyle = 'rgba(255, 250, 232, 0.9)';
+    ctx.fillStyle = 'rgba(255, 250, 232, 0.92)';
     ctx.beginPath();
-    ctx.ellipse(480 + ox, 340 + oy, 44, 34, i * 0.4, 0, Math.PI * 2);
+    ctx.ellipse(480 + ox, 340 + oy, 46, 36, i * 0.4, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#F7A823';
+    ctx.fillStyle = '#F59F1A';
     ctx.beginPath();
-    ctx.arc(480 + ox, 340 + oy, 18, 0, Math.PI * 2);
+    ctx.arc(480 + ox, 340 + oy, 19, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.fillStyle = '#FFBE42';
     ctx.beginPath();
-    ctx.arc(480 + ox - 5, 340 + oy - 6, 5, 0, Math.PI * 2);
+    ctx.arc(480 + ox - 4, 340 + oy - 4, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.68)';
+    ctx.beginPath();
+    ctx.arc(480 + ox - 7, 340 + oy - 8, 5, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Tiny eggshell fragment to pick out if hit too hard
-  if (s.shellDroplet) {
-    ctx.fillStyle = '#FAF2DE';
-    ctx.strokeStyle = '#B8966C';
-    ctx.lineWidth = 2;
+  // Animated split eggshell halves!
+  if (s.shellSplitTimer > 0) {
+    const spread = (0.55 - s.shellSplitTimer) * 140;
+    ctx.save();
+    ctx.fillStyle = '#F7E0C4';
+    ctx.strokeStyle = '#3E2A1E';
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.moveTo(492, 326);
-    ctx.lineTo(510, 336);
-    ctx.lineTo(498, 348);
+    ctx.arc(480 - spread - 12, 224, 28, Math.PI * 0.5, Math.PI * 1.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    drawGuideHand(ctx, 502, 340, s.time, 'Chạm gắp mảnh vỏ!');
+    ctx.beginPath();
+    ctx.arc(480 + spread + 12, 224, 28, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (s.shellDroplet) {
+    ctx.fillStyle = '#FAF2DE';
+    ctx.strokeStyle = '#3E2A1E';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(492, 326);
+    ctx.lineTo(514, 336);
+    ctx.lineTo(498, 352);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    drawGuideHand(ctx, 504, 344, s.time, 'Chạm gắp vỏ trứng!');
     return;
   }
 
-  // Timing bar at top of bowl
+  // Timing bar
   const bx = 280;
   const by = 148;
   const bw = 400;
@@ -1475,16 +1602,14 @@ function renderCrackEggScene(ctx: CanvasRenderingContext2D, s: Record<string, an
   drawRoundedRect(ctx, bx, by, bw, bh, 16);
   ctx.fillStyle = '#EFE2CB';
   ctx.fill();
-  ctx.strokeStyle = '#8F5E30';
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#3E2A1E';
+  ctx.lineWidth = 3.5;
   ctx.stroke();
 
-  // Sweet spot green zone
-  drawRoundedRect(ctx, bx + bw * 0.36, by + 3, bw * 0.28, bh - 6, 12);
-  ctx.fillStyle = '#58B66F';
+  drawRoundedRect(ctx, bx + bw * 0.34, by + 3, bw * 0.32, bh - 6, 12);
+  ctx.fillStyle = '#52B76A';
   ctx.fill();
 
-  // Moving marker
   const mx = bx + bw * s.meterPos;
   drawRoundedRect(ctx, mx - 8, by - 7, 16, bh + 14, 8);
   ctx.fillStyle = '#E0533C';
@@ -1493,41 +1618,36 @@ function renderCrackEggScene(ctx: CanvasRenderingContext2D, s: Record<string, an
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Hovering egg waiting to crack
-  if (s.crackCount < 2) {
+  if (s.crackCount < 2 && s.shellSplitTimer <= 0) {
     ctx.fillStyle = '#F7DEC1';
-    ctx.strokeStyle = '#A6784E';
+    ctx.strokeStyle = '#3E2A1E';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.ellipse(480, 228 + Math.sin(s.time * 4) * 5, 32, 40, 0, 0, Math.PI * 2);
+    ctx.ellipse(480, 224 + Math.sin(s.time * 4) * 5, 30, 38, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
 
   if (showGuide && s.crackCount < 2) {
-    drawGuideHand(ctx, 480, 345, s.time, 'Chạm đập trứng!');
+    drawGuideHand(ctx, 480, 345, s.time, 'Chạm đúng vùng xanh!');
   }
 }
 
 function renderWhiskScene(ctx: CanvasRenderingContext2D, s: Record<string, any>, showGuide: boolean) {
   const mixT = s.whiskProgress / 100;
-  const bowlLiquid = lerpColor('#F4C34E', '#F9DE7E', mixT);
-  drawCeramicBowl(ctx, 480, 338, 148, bowlLiquid);
+  drawCeramicBowl(ctx, 480, 338, 150, lerpColor('#F4C34E', '#F9DF80', mixT));
 
-  // Swirl rings
   ctx.save();
   ctx.translate(480, 338);
-  ctx.rotate(s.time * (1.2 + mixT * 2.5));
-  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-  ctx.lineWidth = 4;
+  ctx.rotate(s.time * (1.4 + mixT * 2.6));
+  ctx.strokeStyle = 'rgba(255,255,255,0.48)';
+  ctx.lineWidth = 4.5;
   ctx.beginPath();
-  ctx.arc(0, 0, 88, 0.2, 2.2);
+  ctx.arc(0, 0, 90, 0.2, 2.2);
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(0, 0, 56, 3.2, 5.1);
   ctx.stroke();
-
-  // Minced pork & green onion flecks swirling in
   for (let i = 0; i < 14; i++) {
     const a = (Math.PI * 2 * i) / 14;
     const rr = 32 + (i % 3) * 28;
@@ -1538,16 +1658,21 @@ function renderWhiskScene(ctx: CanvasRenderingContext2D, s: Record<string, any>,
   }
   ctx.restore();
 
-  // Pair of wooden chopsticks following pointer
+  // Pair of bamboo chopsticks (2 distinct sticks!)
   const tipX = s.pointerDown ? s.px : 480 + Math.cos(s.time * 3) * 45;
   const tipY = s.pointerDown ? s.py : 338 + Math.sin(s.time * 3) * 35;
-  ctx.strokeStyle = '#7E4924';
-  ctx.lineWidth = 7;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(tipX, tipY);
-  ctx.lineTo(tipX + 120, tipY - 115);
-  ctx.stroke();
+  for (const offset of [-10, 10]) {
+    ctx.strokeStyle = '#3E2A1E';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(tipX + offset * 0.4, tipY);
+    ctx.lineTo(tipX + 128 + offset, tipY - 122);
+    ctx.stroke();
+    ctx.strokeStyle = '#C99553';
+    ctx.lineWidth = 5.5;
+    ctx.stroke();
+  }
 
   if (showGuide && s.whiskProgress < 90) {
     drawGuideHand(ctx, 480 + Math.cos(s.time * 3.5) * 65, 338 + Math.sin(s.time * 3.5) * 55, s.time, 'Xoay tròn đánh trứng');
@@ -1555,37 +1680,38 @@ function renderWhiskScene(ctx: CanvasRenderingContext2D, s: Record<string, any>,
 }
 
 function renderRollMeatScene(ctx: CanvasRenderingContext2D, s: Record<string, any>, showGuide: boolean) {
-  drawCeramicBowl(ctx, 480, 335, 145, '#EFE5D5');
-  // Central raw minced meat mound
+  drawCeramicBowl(ctx, 460, 335, 145, '#EFE5D5');
   ctx.fillStyle = '#D58075';
-  ctx.strokeStyle = '#9D4D45';
+  ctx.strokeStyle = '#3E2A1E';
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.arc(480, 335, Math.max(22, 58 - s.meatballs * 6), 0, Math.PI * 2);
+  ctx.arc(460, 335, Math.max(24, 62 - s.meatballs * 6), 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Completed neat meatballs lined on a tray on the right
-  drawRoundedRect(ctx, 680, 250, 220, 175, 22);
-  ctx.fillStyle = '#FFF9EE';
+  drawRoundedRect(ctx, 680, 245, 224, 182, 24);
+  ctx.fillStyle = '#FFFDF7';
   ctx.fill();
-  ctx.strokeStyle = '#4A6FA5';
+  ctx.strokeStyle = '#4A72A8';
   ctx.lineWidth = 4;
   ctx.stroke();
   for (let i = 0; i < s.meatballs; i++) {
     const mx = 735 + (i % 3) * 58;
     const my = 310 + Math.floor(i / 3) * 64;
     ctx.fillStyle = '#CC766B';
-    ctx.strokeStyle = '#914840';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#3E2A1E';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.arc(mx, my, 22, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    ctx.fillStyle = '#F2C1B8';
+    ctx.beginPath();
+    ctx.arc(mx - 6, my - 7, 6, 0, Math.PI * 2);
+    ctx.fill();
   }
-
   if (showGuide && s.meatballs < 5) {
-    drawGuideHand(ctx, 480 + Math.cos(s.time * 4) * 48, 335 + Math.sin(s.time * 4) * 40, s.time, 'Xoay vo viên thịt');
+    drawGuideHand(ctx, 460 + Math.cos(s.time * 4) * 48, 335 + Math.sin(s.time * 4) * 40, s.time, 'Xoay vo viên thịt');
   }
 }
 
@@ -1598,8 +1724,8 @@ function renderPeelQuailScene(ctx: CanvasRenderingContext2D, s: Record<string, a
   ];
   for (const c of centers) {
     ctx.fillStyle = '#FFFDF5';
-    ctx.strokeStyle = '#D9C8AA';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#3E2A1E';
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.ellipse(c.cx, c.cy, 44, 54, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -1609,13 +1735,12 @@ function renderPeelQuailScene(ctx: CanvasRenderingContext2D, s: Record<string, a
     if (sh.removed) continue;
     const c = centers[sh.eggIdx];
     ctx.fillStyle = '#C9B193';
-    ctx.strokeStyle = '#755739';
+    ctx.strokeStyle = '#3E2A1E';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(c.cx + sh.ox, c.cy + sh.oy, sh.r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // Classic quail speckles
     ctx.fillStyle = '#5E4126';
     ctx.beginPath();
     ctx.arc(c.cx + sh.ox - 4, c.cy + sh.oy - 4, 3, 0, Math.PI * 2);
@@ -1630,109 +1755,198 @@ function renderPeelQuailScene(ctx: CanvasRenderingContext2D, s: Record<string, a
 function renderSeasonScene(
   ctx: CanvasRenderingContext2D,
   recipe: RecipeDefinition,
+  step: StepDefinition,
   s: Record<string, any>,
-  added: Partial<Record<SeasoningId, number>>
+  added: Partial<Record<SeasoningId, number>>,
+  positions: Array<{ spec: SeasoningSpec; x: number; y: number }>
 ) {
-  drawCeramicBowl(
-    ctx,
-    480,
-    330,
-    136,
+  // Real wooden spice rack shelf holding physical bottles & jars
+  drawRoundedRect(ctx, 130, 148, 700, 18, 8);
+  ctx.fillStyle = '#8F5B30';
+  ctx.fill();
+  ctx.strokeStyle = '#3E2A1E';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  // Draw the ACTUAL cooking vessel matching the dish (bowl / pan / soup_pot / clay_pot)
+  const vessel = step.seasonVessel ?? 'bowl';
+  const fill =
     recipe.id === 'thit_kho'
-      ? '#B46E42'
+      ? '#A8643B'
       : recipe.id === 'canh_cai_ngot'
-      ? '#DCE9BA'
-      : '#F5CB6B'
-  );
-  // Show colorful spice drops added
-  const entries = Object.entries(added) as Array<[SeasoningId, number]>;
-  entries.forEach(([id, qty], idx) => {
-    if (!qty || qty <= 0) return;
-    const meta = SEASONING_META[id];
-    const count = Math.ceil(qty * 2);
-    for (let i = 0; i < count; i++) {
-      const a = idx * 1.4 + i * 0.7;
-      ctx.fillStyle = meta.color;
-      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-      ctx.lineWidth = 1.5;
+      ? '#DCE9A8'
+      : recipe.id === 'rau_muong_xao'
+      ? '#3E9B47'
+      : recipe.id === 'dau_hu_sot_ca'
+      ? '#DF5738'
+      : '#F5CB6B';
+  drawRealVessel(ctx, vessel, 480, 368, 126, fill);
+
+  // Subtle food detail inside vessel so kids clearly see what they're seasoning
+  if (recipe.id === 'trung_chien') {
+    ctx.fillStyle = '#F79E1B';
+    ctx.beginPath();
+    ctx.arc(445, 360, 18, 0, Math.PI * 2);
+    ctx.arc(512, 376, 18, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (recipe.id === 'canh_cai_ngot') {
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = '#D48C78';
       ctx.beginPath();
-      ctx.arc(480 + Math.cos(a) * (24 + i * 10), 330 + Math.sin(a) * (20 + i * 8), 8, 0, Math.PI * 2);
+      ctx.arc(446 + i * 24, 368 + (i % 2 === 0 ? -18 : 16), 13, 0, Math.PI * 2);
       ctx.fill();
-      ctx.stroke();
     }
+  } else if (recipe.id === 'dau_hu_sot_ca') {
+    for (const [dx, dy] of [[-40, -18], [26, -12], [-8, 22], [36, 26]]) {
+      drawRoundedRect(ctx, 480 + dx - 18, 368 + dy - 14, 36, 28, 6);
+      ctx.fillStyle = '#FFF5D6';
+      ctx.fill();
+    }
+  } else if (recipe.id === 'thit_kho') {
+    for (const [dx, dy] of [[-38, -16], [28, -20], [4, 24]]) {
+      drawRoundedRect(ctx, 480 + dx - 20, 368 + dy - 16, 40, 32, 8);
+      ctx.fillStyle = '#D98672';
+      ctx.fill();
+    }
+  }
+
+  // Interactive clickable spice bottles/jars right on the shelf
+  positions.forEach(({ spec, x, y }) => {
+    const qty = added[spec.id] ?? 0;
+    const needed = !spec.isSpicy && qty < spec.target;
+    drawSeasoningContainer(ctx, spec.id, x, y, spec.label, qty, spec.target, needed, spec.isSpicy);
   });
 
-  ctx.font = '700 18px "Baloo 2", sans-serif';
-  ctx.fillStyle = '#5A361B';
-  ctx.textAlign = 'center';
-  ctx.fillText('Bấm hũ gia vị ở thanh bên dưới để đong vào tô nhé!', 480, 148);
+  // Animated pouring spoon stream
+  if (s.pourTimer > 0) {
+    const t = 1 - s.pourTimer / 0.48;
+    const curX = s.pourFromX + (480 - s.pourFromX) * t;
+    const curY = 175 + 165 * t;
+    ctx.fillStyle = s.pourColor;
+    ctx.strokeStyle = '#3E2A1E';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(curX, curY, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Recipe Checklist card on bottom-left corner
+  ctx.save();
+  drawRoundedRect(ctx, 26, 286, 210, 148, 18);
+  ctx.fillStyle = '#FFF9EE';
+  ctx.fill();
+  ctx.strokeStyle = '#B98552';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.font = '800 13px "Baloo 2", sans-serif';
+  ctx.fillStyle = '#6E3F1C';
+  ctx.textAlign = 'left';
+  ctx.fillText('Công thức nêm chuẩn:', 42, 312);
+  (step.seasoningSpecs ?? []).forEach((sp, i) => {
+    const qty = added[sp.id] ?? 0;
+    const done = sp.isSpicy ? qty === 0 : Math.abs(qty - sp.target) < 0.05;
+    ctx.font = '700 12px "Nunito", sans-serif';
+    ctx.fillStyle = sp.isSpicy ? (qty > 0 ? '#B83322' : '#8A6116') : done ? '#2E7D32' : '#4A2E19';
+    ctx.fillText(
+      sp.isSpicy
+        ? `🚫 ${sp.label}: không rắc (${qty})`
+        : `${done ? '✅' : '⬜'} ${sp.label}: ${qty}/${sp.target} muỗng`,
+      42,
+      338 + i * 24
+    );
+  });
+  ctx.restore();
 }
 
 function renderCookScene(
   ctx: CanvasRenderingContext2D,
-  recipe: RecipeDefinition,
   subType: string,
   s: Record<string, any>,
   showGuide: boolean
 ) {
-  // Stove ring
-  ctx.fillStyle = '#3C3734';
-  drawRoundedRect(ctx, 240, 185, 480, 310, 34);
+  // Modern glossy glass gas stove cooktop
+  drawRoundedRect(ctx, 210, 188, 700, 312, 32);
+  const glassGrad = ctx.createLinearGradient(0, 188, 0, 500);
+  glassGrad.addColorStop(0, '#3D3936');
+  glassGrad.addColorStop(1, '#252220');
+  ctx.fillStyle = glassGrad;
   ctx.fill();
-  ctx.strokeStyle = '#6A615B';
+  ctx.strokeStyle = '#7C746E';
   ctx.lineWidth = 5;
   ctx.stroke();
 
-  // Dynamic flame ring underneath pan/pot
-  drawHeatFlame(ctx, 480, 336, 152, s.heat, s.time);
-
-  // Pan handle
-  ctx.fillStyle = '#4E311E';
-  ctx.strokeStyle = '#2B180C';
-  ctx.lineWidth = 3;
-  drawRoundedRect(ctx, 645, 318, 170, 34, 14);
-  ctx.fill();
-  ctx.stroke();
-
-  // Pan / Pot body
-  const isPot = subType === 'sweet_soup' || subType === 'braised_pork';
-  ctx.fillStyle = isPot ? '#909BA4' : '#35312F';
-  ctx.strokeStyle = isPot ? '#5A6670' : '#1E1B1A';
-  ctx.lineWidth = 7;
+  // Cast-iron 4-prong burner grate (kiềng bếp)
+  ctx.save();
+  ctx.strokeStyle = '#191716';
+  ctx.lineWidth = 10;
   ctx.beginPath();
-  ctx.arc(480, 336, 150, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.arc(480, 338, 162, 0, Math.PI * 2);
   ctx.stroke();
+  for (let i = 0; i < 4; i++) {
+    const a = (Math.PI / 2) * i + Math.PI / 4;
+    ctx.beginPath();
+    ctx.moveTo(480 + Math.cos(a) * 100, 338 + Math.sin(a) * 100);
+    ctx.lineTo(480 + Math.cos(a) * 176, 338 + Math.sin(a) * 176);
+    ctx.stroke();
+  }
+  ctx.restore();
 
-  // Inner cooking surface color shifts from raw -> golden/vibrant -> burnt
+  // Dynamic flame ring underneath vessel
+  drawHeatFlame(ctx, 480, 338, 150, s.heat, s.time);
+
+  // Interactive rotating stove knob on right edge of cooktop
+  drawStoveKnob(ctx, 815, 365, s.heat);
+
+  // Match REAL vessel type per dish
+  const vesselType: 'pan' | 'soup_pot' | 'clay_pot' =
+    subType === 'sweet_soup'
+      ? 'soup_pot'
+      : subType === 'braised_pork'
+      ? 'clay_pot'
+      : 'pan';
+
+  const baseInner =
+    subType === 'omelette'
+      ? getCookedColor('#FBE793', '#F0B63A', '#563115', s.doneness)
+      : subType === 'morning_glory'
+      ? '#4B3E2B'
+      : subType === 'sweet_soup'
+      ? lerpColor('#DCE3BE', '#D7E7A9', s.foamCleared / s.foam.length)
+      : subType === 'tofu_tomato'
+      ? getCookedColor('#F08C6A', '#D9492C', '#562116', s.doneness)
+      : getCookedColor('#C9894C', '#8F3E18', '#2E1309', s.doneness);
+
+  drawRealVessel(ctx, vesselType, 480, 338, 146, baseInner);
+
   if (subType === 'omelette') {
+    const flipScale = s.flipAnim > 0 ? Math.abs(Math.cos((s.flipAnim / 0.45) * Math.PI)) : 1;
+    ctx.save();
+    ctx.translate(480, 338);
+    ctx.scale(Math.max(0.18, flipScale), 1);
     const col = s.flipped
       ? getCookedColor('#F5CE61', '#E7A32A', '#4A2B13', s.doneness)
       : getCookedColor('#FBE793', '#F0B63A', '#563115', s.doneness);
     ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.arc(480, 336, 126, 0, Math.PI * 2);
+    ctx.arc(0, 0, 126, 0, Math.PI * 2);
     ctx.fill();
-    // Crispy golden edge ring
     ctx.strokeStyle = lerpColor('#F4DC82', '#7E4315', s.doneness);
-    ctx.lineWidth = 10;
+    ctx.lineWidth = 9;
     ctx.stroke();
     for (let i = 0; i < 16; i++) {
       const a = i * 1.9;
       const rr = ((i % 4) + 1) * 24;
       ctx.fillStyle = i % 2 === 0 ? '#4B9D46' : '#A96B49';
       ctx.beginPath();
-      ctx.arc(480 + Math.cos(a) * rr, 336 + Math.sin(a) * rr, 7, 0, Math.PI * 2);
+      ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr, 7, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
   } else if (subType === 'morning_glory') {
-    ctx.fillStyle = '#4B3E2B';
-    ctx.beginPath();
-    ctx.arc(480, 336, 134, 0, Math.PI * 2);
-    ctx.fill();
     const vegCol = getCookedColor('#5CC760', '#2E8E43', '#4E5327', s.doneness);
     ctx.save();
-    ctx.translate(480, 336);
+    ctx.translate(480, 338);
     ctx.rotate(s.stirCooldown > 0 ? Math.sin(s.time * 18) * 0.14 : 0);
     for (let i = 0; i < 20; i++) {
       const a = i * 0.8;
@@ -1744,7 +1958,6 @@ function renderCookScene(
       ctx.quadraticCurveTo(Math.sin(a) * 20, Math.cos(a) * 18, -Math.cos(a + 0.6) * 80, -Math.sin(a + 0.6) * 65);
       ctx.stroke();
     }
-    // Golden garlic pieces
     for (let i = 0; i < 10; i++) {
       ctx.fillStyle = s.doneness > 0.9 ? '#3D2717' : '#F4C968';
       ctx.beginPath();
@@ -1753,58 +1966,76 @@ function renderCookScene(
     }
     ctx.restore();
   } else if (subType === 'sweet_soup') {
-    const broth = lerpColor('#DCE3BE', '#D7E7A9', s.foamCleared / s.foam.length);
-    ctx.fillStyle = broth;
-    ctx.beginPath();
-    ctx.arc(480, 336, 134, 0, Math.PI * 2);
-    ctx.fill();
-    // Leafy greens & meatballs
+    // Small porcelain bowl beside pot holding skimmed foam!
+    drawCeramicBowl(ctx, 112, 360, 56, '#EFEAE0');
+    for (let i = 0; i < s.foamCleared; i++) {
+      ctx.fillStyle = '#FFFDF5';
+      ctx.beginPath();
+      ctx.arc(96 + (i % 3) * 16, 348 + Math.floor(i / 3) * 14, 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.font = '800 11px "Nunito", sans-serif';
+    ctx.fillStyle = '#4A2E19';
+    ctx.textAlign = 'center';
+    ctx.fillText('Chén hứng bọt', 112, 434);
+
     for (let i = 0; i < 6; i++) {
       const a = (Math.PI * 2 * i) / 6 + s.time * 0.15;
       ctx.fillStyle = '#4B9C4C';
       ctx.beginPath();
-      ctx.ellipse(480 + Math.cos(a) * 66, 336 + Math.sin(a) * 58, 28, 13, a, 0, Math.PI * 2);
+      ctx.ellipse(480 + Math.cos(a) * 66, 338 + Math.sin(a) * 58, 28, 13, a, 0, Math.PI * 2);
       ctx.fill();
     }
     for (let i = 0; i < 5; i++) {
       const a = (Math.PI * 2 * i) / 5 + 0.3;
       ctx.fillStyle = '#C98A75';
       ctx.beginPath();
-      ctx.arc(480 + Math.cos(a) * (i === 0 ? 0 : 40), 336 + Math.sin(a) * (i === 0 ? 0 : 38), 16, 0, Math.PI * 2);
+      ctx.arc(480 + Math.cos(a) * (i === 0 ? 0 : 40), 338 + Math.sin(a) * (i === 0 ? 0 : 38), 16, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Foam bubbles waiting to be skimmed
     for (const f of s.foam) {
       if (!f.alive) continue;
-      ctx.fillStyle = 'rgba(255, 252, 240, 0.88)';
-      ctx.strokeStyle = 'rgba(200, 190, 165, 0.8)';
+      ctx.fillStyle = 'rgba(255, 252, 240, 0.9)';
+      ctx.strokeStyle = 'rgba(180, 170, 148, 0.85)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
-    // Skimmer ladle follows pointer
+    // Wire-mesh stainless skimmer ladle following pointer!
     if (s.pointerDown) {
-      ctx.strokeStyle = '#758591';
+      ctx.save();
+      ctx.translate(s.px, s.py);
+      ctx.fillStyle = 'rgba(216,226,232,0.72)';
+      ctx.strokeStyle = '#3E2A1E';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Mesh cross grid
+      ctx.strokeStyle = '#6E7D87';
+      ctx.lineWidth = 1.4;
+      for (let g = -16; g <= 16; g += 8) {
+        ctx.beginPath();
+        ctx.moveTo(g, -22);
+        ctx.lineTo(g, 22);
+        ctx.moveTo(-22, g);
+        ctx.lineTo(22, g);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#3E2A1E';
       ctx.lineWidth = 6;
       ctx.beginPath();
-      ctx.arc(s.px, s.py, 26, 0, Math.PI * 2);
+      ctx.moveTo(22, -18);
+      ctx.lineTo(96, -88);
       ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(s.px + 20, s.py - 18);
-      ctx.lineTo(s.px + 95, s.py - 88);
-      ctx.stroke();
+      ctx.restore();
     }
   } else if (subType === 'tofu_tomato') {
-    const sauce = getCookedColor('#F08C6A', '#D9492C', '#562116', s.doneness);
-    ctx.fillStyle = sauce;
-    ctx.beginPath();
-    ctx.arc(480, 336, 134, 0, Math.PI * 2);
-    ctx.fill();
-    const pts = [[-52, -32], [18, -44], [-18, 12], [50, 16], [-48, 48], [26, 56]];
-    for (const [dx, dy] of pts) {
-      drawRoundedRect(ctx, 480 + dx - 22, 336 + dy - 18, 44, 36, 8);
+    for (const [dx, dy] of [[-52, -32], [18, -44], [-18, 12], [50, 16], [-48, 48], [26, 56]]) {
+      drawRoundedRect(ctx, 480 + dx - 22, 338 + dy - 18, 44, 36, 8);
       ctx.fillStyle = lerpColor('#FFFDF5', '#F8DF9D', Math.min(1, s.doneness));
       ctx.fill();
       ctx.strokeStyle = '#DA9C49';
@@ -1812,33 +2043,28 @@ function renderCookScene(
       ctx.stroke();
     }
   } else if (subType === 'braised_pork') {
-    const sauce = getCookedColor('#C9894C', '#8F3E18', '#2E1309', s.doneness);
-    ctx.fillStyle = sauce;
-    ctx.beginPath();
-    ctx.arc(480, 336, 134, 0, Math.PI * 2);
-    ctx.fill();
     for (const [dx, dy] of [[-52, -26], [38, -32], [-4, 36], [-46, 50]]) {
-      drawRoundedRect(ctx, 480 + dx - 24, 336 + dy - 20, 48, 40, 10);
+      drawRoundedRect(ctx, 480 + dx - 24, 338 + dy - 20, 48, 40, 10);
       ctx.fillStyle = getCookedColor('#D89B75', '#9C481C', '#381A0E', s.doneness);
       ctx.fill();
-      ctx.strokeStyle = '#5D260C';
+      ctx.strokeStyle = '#4A1E09';
       ctx.lineWidth = 2.5;
       ctx.stroke();
     }
     for (const [dx, dy] of [[4, -46], [52, 22], [-18, -2]]) {
       ctx.fillStyle = lerpColor('#FFF8E7', '#ECCAA0', Math.min(1, s.doneness));
       ctx.beginPath();
-      ctx.ellipse(480 + dx, 336 + dy, 20, 24, 0.25, 0, Math.PI * 2);
+      ctx.ellipse(480 + dx, 338 + dy, 20, 24, 0.25, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   if (showGuide && s.heat === 0 && !s.cookFinished) {
-    drawGuideHand(ctx, 480, 448, s.time, 'Chọn mức lửa ở bên dưới!');
+    drawGuideHand(ctx, 815, 365, s.time, 'Vặn bật bếp!');
   } else if (showGuide && s.heat > 0 && subType === 'sweet_soup' && s.foamCleared < s.foam.length) {
-    drawGuideHand(ctx, 480, 325, s.time, 'Quét vá vớt bọt trắng');
+    drawGuideHand(ctx, 480, 325, s.time, 'Quét vá vớt bọt');
   } else if (showGuide && s.heat > 0 && subType === 'morning_glory') {
-    drawGuideHand(ctx, 480 + Math.cos(s.time * 4) * 55, 335, s.time, 'Đảo chảo liên tục!');
+    drawGuideHand(ctx, 480 + Math.cos(s.time * 4) * 55, 335, s.time, 'Đảo rau liên tục!');
   }
 }
 
@@ -1848,40 +2074,53 @@ function renderPlateScene(
   s: Record<string, any>,
   showGuide: boolean
 ) {
-  // Woven bamboo dining tray target zone on right
-  drawRoundedRect(ctx, 510, 198, 355, 265, 36);
-  ctx.fillStyle = '#E6C690';
+  // Traditional round Vietnamese bamboo/wood mâm cơm tray!
+  ctx.save();
+  ctx.fillStyle = 'rgba(62,42,30,0.24)';
+  ctx.beginPath();
+  ctx.ellipse(684, 344, 198, 162, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#9F6D36';
-  ctx.lineWidth = 6;
+
+  const trayGrad = ctx.createRadialGradient(640, 280, 40, 682, 330, 200);
+  trayGrad.addColorStop(0, '#F0CF95');
+  trayGrad.addColorStop(1, '#CE9B57');
+  ctx.fillStyle = trayGrad;
+  ctx.strokeStyle = '#3E2A1E';
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.ellipse(682, 330, 192, 154, 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.stroke();
 
-  // White steamed rice bowl on tray corner
-  drawCeramicBowl(ctx, 795, 260, 48, '#FFFFFF');
+  // Bowl of fluffy white rice
+  drawCeramicBowl(ctx, 810, 250, 44, '#FFFFFF');
   ctx.fillStyle = '#FFFDF8';
   ctx.beginPath();
-  ctx.arc(795, 256, 36, 0, Math.PI * 2);
+  ctx.arc(810, 247, 32, 0, Math.PI * 2);
   ctx.fill();
 
-  // Drop target dashed circle on tray
-  ctx.save();
+  // Tiny fish sauce chili dipping bowl (chén nước mắm)
+  drawCeramicBowl(ctx, 795, 412, 26, '#D97C28');
+
+  // Drop target dashed ring
   ctx.strokeStyle = s.plated ? 'rgba(78,155,91,0.5)' : '#FFFFFF';
   ctx.lineWidth = 4;
   ctx.setLineDash([12, 10]);
   ctx.beginPath();
-  ctx.arc(675, 325, 104, 0, Math.PI * 2);
+  ctx.arc(682, 330, 102, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.setLineDash([]);
   ctx.restore();
 
   if (!s.plated) {
-    ctx.font = '700 16px "Nunito", sans-serif';
-    ctx.fillStyle = '#6E411E';
+    ctx.font = '800 15px "Nunito", sans-serif';
+    ctx.fillStyle = '#5C3418';
     ctx.textAlign = 'center';
-    ctx.fillText('Đặt món vào đây', 675, 325);
+    ctx.fillText('Đặt món vào đây', 682, 330);
   }
 
   // Draggable dish
-  drawFinishedDishIcon(ctx, recipe.id, s.dishX, s.dishY, 100, 0.72, false);
+  drawFinishedDishIcon(ctx, recipe.id, s.dishX, s.dishY, 98, 0.72, false);
   for (const g of s.garnishes) {
     ctx.fillStyle = g.isPepper ? '#3F3731' : '#3DA53E';
     ctx.beginPath();
@@ -1890,6 +2129,6 @@ function renderPlateScene(
   }
 
   if (showGuide && !s.plated) {
-    drawGuideHand(ctx, s.dishX + 55, s.dishY + 20, s.time, 'Kéo qua mâm cơm →');
+    drawGuideHand(ctx, s.dishX + 55, s.dishY + 20, s.time, 'Kéo lên mâm cơm →');
   }
 }

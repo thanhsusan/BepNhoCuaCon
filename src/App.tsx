@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Play, Star } from 'lucide-react';
 import { CookbookModal } from './components/CookbookModal';
 import { CookingScreen } from './components/CookingScreen';
 import { DiningRoomScreen } from './components/DiningRoomScreen';
+import { DishIllustration } from './components/DishIllustration';
 import { TastingScreen } from './components/TastingScreen';
 import { TopBar } from './components/TopBar';
 import { RECIPE_MAP } from './data/recipes';
@@ -30,6 +32,7 @@ export default function App() {
 
   const [mealQueue, setMealQueue] = useState<RecipeId[]>([]);
   const [mealIdx, setMealIdx] = useState(0);
+  const [pendingNextMealIdx, setPendingNextMealIdx] = useState<number | null>(null);
   const [activeSession, setActiveSession] = useState<ActiveDishSession | null>(null);
   const [completedScores, setCompletedScores] = useState<DishScore[]>([]);
   const [newlyEarnedBadges, setNewlyEarnedBadges] = useState<BadgeId[]>([]);
@@ -42,6 +45,7 @@ export default function App() {
     setMode('single');
     setMealQueue([recipeId]);
     setMealIdx(0);
+    setPendingNextMealIdx(null);
     setCompletedScores([]);
     setNewlyEarnedBadges([]);
     setActiveSession(createDishSession(recipeId));
@@ -53,6 +57,7 @@ export default function App() {
     setMode('family_meal');
     setMealQueue(recipeIds);
     setMealIdx(0);
+    setPendingNextMealIdx(null);
     setCompletedScores([]);
     setNewlyEarnedBadges([]);
     setActiveSession(createDishSession(recipeIds[0]));
@@ -107,10 +112,12 @@ export default function App() {
 
       if (!isLastDish) {
         const nextIdx = mealIdx + 1;
-        setMealIdx(nextIdx);
-        setActiveSession(createDishSession(mealQueue[nextIdx]));
+        setActiveSession(null);
+        setPendingNextMealIdx(nextIdx);
+        audioManager.playVoice(nextIdx === 1 ? 'meal_next_2' : 'meal_next_3');
       } else {
         setActiveSession(null);
+        setPendingNextMealIdx(null);
         setCookbookRecipe(dishScore.recipeId);
         setScreen('tasting');
       }
@@ -205,6 +212,7 @@ export default function App() {
       {screen === 'tasting' && (
         <TastingScreen
           scores={completedScores}
+          isFamilyMeal={mode === 'family_meal'}
           newlyEarnedBadges={newlyEarnedBadges}
           onOpenCookbook={() => {
             audioManager.playVoice('cookbook_unlock');
@@ -214,6 +222,55 @@ export default function App() {
           onCookAgain={handleCookAgain}
           onBackToDining={handleBackToDining}
         />
+      )}
+
+      {/* Warm Intermission Overlay between dishes in 3-course Family Meal */}
+      {screen === 'cooking' && pendingNextMealIdx !== null && mealQueue[pendingNextMealIdx] && (
+        <div className="fixed inset-0 z-40 bg-[#3B2314]/65 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-[#FFF8EA] border-4 border-[#9E6B40] rounded-3xl p-5 max-w-lg w-full text-center shadow-2xl flex flex-col items-center gap-3">
+            <span className="px-3 py-1 rounded-full bg-[#4E9B5B] text-white text-xs font-extrabold">
+              ✅ Đã xong Món {pendingNextMealIdx}/{mealQueue.length} trên mâm!
+            </span>
+            <h2 className="font-display font-bold text-2xl text-[#3E2A1E]">
+              Tiếp theo: {RECIPE_MAP[mealQueue[pendingNextMealIdx]].name}
+            </h2>
+            <div className="flex items-center justify-center gap-3 w-full">
+              {completedScores[completedScores.length - 1] && (
+                <div className="flex flex-col items-center">
+                  <div className="w-24 h-20">
+                    <DishIllustration recipeId={completedScores[completedScores.length - 1].recipeId} />
+                  </div>
+                  <div className="flex items-center gap-0.5 text-[11px] font-bold text-[#4E9B5B]">
+                    <Star className="w-3.5 h-3.5 fill-[#F4B42D] text-[#C9820B]" />
+                    {completedScores[completedScores.length - 1].totalScore} điểm
+                  </div>
+                </div>
+              )}
+              <span className="text-2xl font-bold text-[#9E6B40]">→</span>
+              <div className="flex flex-col items-center">
+                <div className="w-28 h-24">
+                  <DishIllustration recipeId={mealQueue[pendingNextMealIdx]} />
+                </div>
+                <span className="text-xs font-extrabold text-[#8A461C]">
+                  Món {pendingNextMealIdx + 1}/{mealQueue.length}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const idx = pendingNextMealIdx;
+                setPendingNextMealIdx(null);
+                setMealIdx(idx);
+                setActiveSession(createDishSession(mealQueue[idx]));
+              }}
+              className="flex items-center gap-2 px-7 py-3 rounded-2xl bg-[#D96D43] hover:bg-[#C25A31] text-white font-display font-bold text-base shadow-lg active:scale-95 transition"
+            >
+              <Play className="w-4 h-4 fill-white" />
+              Nấu tiếp Món {pendingNextMealIdx + 1} ngay!
+            </button>
+          </div>
+        </div>
       )}
 
       {cookbookOpen && (

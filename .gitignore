@@ -2,6 +2,7 @@ node_modules/
 dist/
 .venv/
 .voice-cache/
+art_source/
 .DS_Store
 *.log
 releases/
