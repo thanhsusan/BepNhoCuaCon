@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.venv/
+.voice-cache/
+.DS_Store
+*.log
+releases/
+android/.gradle/
+android/.kotlin/
+android/app/build/
+android/build/
+android/local.properties
+android/app/src/main/assets/www/
